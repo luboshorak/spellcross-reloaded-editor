@@ -658,7 +658,7 @@ int SpellMapEvents::AddSpecialEvent(SpellData *data, SpellDEF* def, SpellDefCmd*
 		str2int(cmd->parameters.at(3), prob, 0);
 		if(prob > 100)
 			event_time_param = prob - 100; // time limit in turns
-		event_probability = std::min(prob, 100);
+		event_probability = std::min<int>(prob, 100);
 
 		// try find another matching event
 		evt = FindEvent(SpellMapEventRec::EVT_SEE_PLACE, event_probability, target_position);
@@ -794,7 +794,7 @@ int SpellMapEvents::AddSpecialEvent(SpellData *data, SpellDEF* def, SpellDefCmd*
 		str2int(cmd->parameters.at(3), prob, 0);
 		if(prob > 100)
 			event_time_param = prob - 100; // time limit in turns
-		event_probability = std::min(prob, 100);
+		event_probability = std::min<int>(prob, 100);
 
 		// try find another matching event
 		evt = FindEvent(SpellMapEventRec::EVT_ON_KILL,event_probability,unit_index,event_time_param);
@@ -829,7 +829,7 @@ int SpellMapEvents::AddSpecialEvent(SpellData *data, SpellDEF* def, SpellDefCmd*
 		str2int(cmd->parameters.at(3), prob, 0);
 		if(prob > 100)
 			event_time_param = prob - 100; // time limit in turns
-		event_probability = std::min(prob, 100);
+		event_probability = std::min<int>(prob, 100);
 
 		target_position = MapXY(0, 0); // default virtual position for turn event
 		if(cmd->sub_valid)

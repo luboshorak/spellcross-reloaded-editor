@@ -2010,6 +2010,9 @@ void FormGResEncoder::OnPaintResult(wxPaintEvent& event)
 // render palette preview
 void FormGResEncoder::OnPaintPalette(wxPaintEvent& event)
 {
+	if (palette->GetClientSize().x <= 0|| palette->GetClientSize().y <= 0)
+		return;
+
 	// render palette
 	wxBitmap bmp(palette->GetClientSize(),24);
 	m_pal.Render(bmp);

@@ -1614,7 +1614,7 @@ void FormUnitsEdit::OnUnitsPupup(wxCommandEvent& event)
 		wxArrayInt sel;
 		lboxTargetDef->GetSelections(sel);
 		for(auto &id: sel)
-			if(id >= 0 && id < m_defs.size())
+			if(id >= 0 && id < m_defs.size() && m_defs[id] != m_units)
 				def_list.push_back(m_defs[id]);
 		
 		// for each unit
