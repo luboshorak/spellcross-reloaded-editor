@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <PropertyGroup>
+    <LocalDebuggerCommandArguments>-d=50 -t=4 "c:\data\3d\render_walk"</LocalDebuggerCommandArguments>
+  </PropertyGroup>
+</Project>

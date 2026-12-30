@@ -735,8 +735,10 @@ void MainFrame::OnConfig(wxCommandEvent& event)
         
     // try reload spellcross data
     if(LoadSpellData(this, *m_spell_config,spell_data))
-        Close();     
-
+    {
+        Close();
+        return;
+    }
     // reset volumes
     spell_data->sounds->channels->SetVolume(snd_vol);
     spell_data->midi->SetVolume(mus_vol);

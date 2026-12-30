@@ -11,7 +11,7 @@
 
 #include "spell_graphics.h"
 #include "spell_palette.h"
-#include "spellcross.h"
+//#include "spellcross.h"
 #include "sprites.h"
 #include "LZ_spell.h"
 #include "other.h"
@@ -431,7 +431,7 @@ int SpellGraphicItem::Render(uint8_t* buf,uint8_t* buf_end,int buf_x_size,int x_
 			if(y_buffer)
 				y_buf += -x_pos;
 		}
-		x_sz = min(buf_x_size - max(x_pos,0), x_sz);
+		x_sz = std::min<int>(buf_x_size - std::max<int>(x_pos,0), x_sz);
 		
 		if(in_black)
 		{
@@ -959,9 +959,9 @@ std::string SpellGraphicItem::GetColorRangeString()
 	for(auto &pix: pixels)
 	{
 		if(pix)
-			pix_min = min(pix_min,pix);
+			pix_min = std::min<int>(pix_min,pix);
 		if(pix)
-			pix_max = max(pix_max,pix);
+			pix_max = std::max<int>(pix_max,pix);
 	}
 	
 	std::string str = "";
