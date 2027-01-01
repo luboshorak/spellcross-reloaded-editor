@@ -4,7 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-(?:alpha|beta|rc)[0-9]+)?$')]
+    [ValidatePattern('^v?[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-(?:alpha|beta|rc)[0-9]+)?$')]
     [string]$Version,
     [string]$WxRoot = '',
     [string]$OutputDir = '',
@@ -14,6 +14,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Normalize an optional v prefix before constructing release names.
+$Version = $Version -replace '^v', ''
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Windows and MSVC are required.'
 }
@@ -22,6 +24,7 @@ if ($Publish -and $SkipBuild) { throw '-Publish requires a fresh build; omit -Sk
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $root 'source\spellcross_map_editor.sln'
 $exe = Join-Path $root 'builds\x64\Release\spellcross_map_editor.exe'
+$encoder = Join-Path $root 'builds\spellcross_gr_encoder\x64\Release\spellcross_gr_encoder.exe'
 $tool = Join-Path $root 'source\tools\render_unit_model.py'
 $assets = Join-Path $root 'data'
 $repo = 'luboshorak/spellcross-reloaded-editor'
@@ -50,6 +53,7 @@ function Find-Tool([string]$Name, [string]$VsWhereGlob) {
 Assert-File $project
 Assert-File $tool
 Assert-File (Join-Path $root 'LICENSE')
+Assert-File (Join-Path $root 'LICENSE-Reloaded-Importer.txt')
 $assetFiles = @('COMMON.fs', 'DEVAST.con', 'DEVAST.fs', 'PUST.con',
                 'PUST.fs', 'T11.FS', 'T11.con', 'font_spellcross_7pix.fnt',
                 'font_spellcross_14pix.fnt', 'units.fsa')
@@ -107,24 +111,32 @@ if ($Publish) {
 }
 
 if (-not $SkipBuild) {
-    Write-Host 'Rebuilding standalone map editor (Release|x64)...' -ForegroundColor Cyan
-    & $msbuild $project '/m' '/t:Rebuild' '/p:Configuration=Release' '/p:Platform=x64' ("/p:wxwin=$WxRoot\") '/v:minimal' '/nologo'
+    Write-Host 'Rebuilding standalone editor and graphics encoder (Release|x64)...' -ForegroundColor Cyan
+    $buildArgs = @($project, '/m', '/t:Rebuild', '/p:Configuration=Release', '/p:Platform=x64',
+                   "/p:wxwin=$($WxRoot.Replace('\', '/'))/", '/v:minimal', '/nologo')
+    if ((Split-Path -Leaf $WxRoot) -eq 'x64-windows') {
+        $buildArgs += @('/p:VcpkgEnabled=true', '/p:VcpkgAutoLink=true', '/p:VcpkgTriplet=x64-windows',
+                        "/p:VcpkgInstalledDir=$(Split-Path -Parent $WxRoot)")
+    }
+    & $msbuild @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed. No release was created.' }
 }
 Assert-File $exe
+Assert-File $encoder
 
 if (-not $OutputDir) { $OutputDir = Join-Path $root 'dist' }
 $OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-$stage = Join-Path $OutputDir "_stage_editor_v$Version"
+$OutputDir = (Resolve-Path -LiteralPath $OutputDir).ProviderPath
+$stage = Join-Path $OutputDir "_stage_editor_v${Version}_$([Guid]::NewGuid().ToString('N'))"
 $zip = Join-Path $OutputDir $archiveName
-if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $stageData = Join-Path $stage 'data'
 New-Item -ItemType Directory -Path $stageData -Force | Out-Null
-Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'spellcross_map_editor.exe')
+Copy-Item -LiteralPath $exe, $encoder -Destination $stage
 Copy-Item -LiteralPath $tool -Destination (Join-Path $stage 'render_unit_model.py')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE-Reloaded-Importer.txt') -Destination $stage
 foreach ($f in $assetFiles) {
     Copy-Item -LiteralPath (Join-Path $assets $f) -Destination (Join-Path $stageData $f)
 }
@@ -133,10 +145,10 @@ Copy-Item -LiteralPath (Join-Path $assets 'tree_randomizer') -Destination $stage
 # Resolve transitive dependencies only from the wxWidgets/vcpkg runtime.
 # Never copy DLLs from an installed Spellcross Reloaded game.
 $copiedDlls = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-function Copy-ImportedDlls([string]$InitialBinary) {
+function Copy-ImportedDlls([string[]]$Binaries) {
     $queue = New-Object 'System.Collections.Generic.Queue[string]'
     $visited = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    $queue.Enqueue($InitialBinary)
+    foreach ($binary in $Binaries) { $queue.Enqueue($binary) }
     while ($queue.Count -gt 0) {
         $binary = $queue.Dequeue()
         if (-not $visited.Add($binary)) { continue }
@@ -157,7 +169,9 @@ function Copy-ImportedDlls([string]$InitialBinary) {
         }
     }
 }
-Copy-ImportedDlls (Join-Path $stage 'spellcross_map_editor.exe')
+$stagedBinaries = @((Join-Path $stage 'spellcross_map_editor.exe'),
+                    (Join-Path $stage 'spellcross_gr_encoder.exe'))
+Copy-ImportedDlls $stagedBinaries
 
 $licenseDir = Join-Path $stage 'third-party-licenses'
 New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
@@ -165,8 +179,10 @@ $wxLicense = Join-Path $WxRoot 'share\wxwidgets\copyright'
 if (Test-Path -LiteralPath $wxLicense -PathType Leaf) {
     Copy-Item -LiteralPath $wxLicense -Destination (Join-Path $licenseDir 'wxwidgets.txt')
 }
-$vcpkgInfo = Join-Path $WxRoot 'vcpkg\info'
-if (Test-Path -LiteralPath $vcpkgInfo -PathType Container) {
+$vcpkgInfoCandidates = @((Join-Path (Split-Path -Parent $WxRoot) 'vcpkg\info'),
+                         (Join-Path $WxRoot 'vcpkg\info'))
+$vcpkgInfo = $vcpkgInfoCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
+if ($vcpkgInfo) {
     foreach ($manifest in (Get-ChildItem -LiteralPath $vcpkgInfo -Filter '*_x64-windows.list' -File)) {
         $providesDll = $false
         foreach ($line in [System.IO.File]::ReadLines($manifest.FullName)) {
@@ -186,6 +202,7 @@ if (Test-Path -LiteralPath $vcpkgInfo -PathType Container) {
 }
 
 $editorHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$encoderHash = (Get-FileHash -LiteralPath $encoder -Algorithm SHA256).Hash.ToLowerInvariant()
 $commit = 'unknown (non-Git build)'
 if (Get-Command git.exe -ErrorAction SilentlyContinue) {
     $commitCandidate = & git -C $root rev-parse HEAD 2>$null
@@ -197,19 +214,19 @@ SPELLCROSS MAP EDITOR - STANDALONE WINDOWS X64
 Version: $Version
 
 Run spellcross_map_editor.exe from this extracted directory.
-At first start choose your own original Spellcross files (COMMON.FS,
-UNITS.FSU and TEXTS.FS), or import from a mounted CD/ISO with INSTALL.DTA.
-
-Use the complete original DATA folder, including INFO.FS. On first load
-the editor prepares temp beside the EXE and opens the first mission.
-Use File > Open Map to browse temp/COMMON. Missing files can be added
-after confirmation. Suspected truncations are listed before replacement.
-Back up your changes before confirming replacement.
+At first start choose an original Spellcross .iso file, a CD or mounted
+image with INSTALL.DTA, an installed DATA folder, or individual archives.
+A local ISO can be imported directly without mounting it. The editor can
+also reuse game data already configured in a combined Reloaded installation.
 
 The included data/COMMON.fs is auxiliary EDITOR data, NOT the retail
 game COMMON.FS. No commercial game data or Reloaded game executable
 are included. The editor stores its config.ini beside the EXE; back up
 your existing config.ini before extracting a new version.
+
+To encode graphics from a terminal, run:
+  .\spellcross_gr_encoder.exe <file.info or folder>
+The encoder reads exported .info metadata and the images beside it.
 
 Optional 3D model import needs Blender 4.x/5.x.
 Some PCs also need the x64 Visual C++ runtime:
@@ -225,6 +242,7 @@ Tag: $tag
 Repository: https://github.com/$repo
 Source commit: $commit
 Editor EXE SHA256: $editorHash
+Graphics encoder EXE SHA256: $encoderHash
 Bundled wx/vcpkg DLLs: $($copiedDlls.Count)
 No game executable, retail data, or SR repository changes.
 "@ | Set-Content -LiteralPath (Join-Path $stage 'BUILD-INFO.txt') -Encoding UTF8
@@ -234,14 +252,20 @@ Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Compression
 $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 $checksumFile = "$zip.sha256"
 "$zipHash  $archiveName" | Set-Content -LiteralPath $checksumFile -Encoding ASCII
-Remove-Item -LiteralPath $stage -Recurse -Force
+$resolvedStage = (Resolve-Path -LiteralPath $stage).ProviderPath
+if ($resolvedStage -ne $stage -or (Split-Path -Parent $resolvedStage) -ne $OutputDir) {
+    throw "Unexpected staging path: $resolvedStage"
+}
+Remove-Item -LiteralPath $resolvedStage -Recurse -Force
 Write-Host "Standalone editor ZIP: $zip" -ForegroundColor Green
 Write-Host "SHA256: $zipHash" -ForegroundColor Green
 Write-Host "Bundled wx/vcpkg DLLs: $($copiedDlls.Count)" -ForegroundColor Cyan
 
 if ($Publish) {
     Write-Host "Publishing $tag in the EDITOR repository only..." -ForegroundColor Cyan
-    & gh release create $tag $zip $checksumFile --repo $repo --target $commit --title "Spellcross Map Editor v$Version" --notes 'Standalone Windows x64 map editor. Original Spellcross data required. No Reloaded game files included.'
+    $releaseFlags = @()
+    if ($Version -match '-(?:alpha|beta|rc)[0-9]+$') { $releaseFlags += '--prerelease' }
+    & gh release create $tag $zip $checksumFile --repo $repo --target $commit --title "Spellcross Map Editor v$Version" --notes 'Standalone Windows x64 map editor. Original Spellcross data required. No Reloaded game files included.' @releaseFlags
     if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed; local ZIP was preserved.' }
     Write-Host "Published: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green
 }
