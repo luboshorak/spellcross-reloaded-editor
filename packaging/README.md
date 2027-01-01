@@ -23,17 +23,18 @@ From the editor repository root:
 ```
 
 This builds **only** source/spellcross_map_editor.sln using
-Release|x64. It does not invoke Spellcross Reloaded's build scripts,
+Release|x64, including the editor and the command-line graphics encoder.
+It does not invoke Spellcross Reloaded's build scripts,
 change the game's source, update the game's submodule or create a game release.
 
-To repackage an already built editor without rebuilding:
+To repackage an already built editor and encoder:
 
 ```powershell
 .\packaging\Build-EditorRelease.ps1 -Version 0.1.0 -WxRoot 'C:\vcpkg\installed\x64-windows' -SkipBuild
 ```
 
 -SkipBuild is intended for local testing; it does **not** verify that the
-previously built EXE matches the version label. It cannot be used with -Publish.
+previously built executables match the version label. It cannot be used with -Publish.
 
 The generated assets are:
 
@@ -43,10 +44,11 @@ dist/
   Spellcross_Map_Editor_v0.1.0_Windows_x64.zip.sha256
 ```
 
-The ZIP contains a self-contained editor folder:
+Use `-OutputDir` to choose another destination. The ZIP contains:
 
 ```text
 spellcross_map_editor.exe
+spellcross_gr_encoder.exe
 render_unit_model.py
 data/
   COMMON.fs
@@ -74,6 +76,10 @@ editor's startup bootstrap looks for its own data/ files, writes a fresh
 config.ini and asks for original game data if it cannot find a valid path.
 A mounted original Spellcross CD/ISO can be selected for the standalone
 INSTALL.DTA import. Back up config.ini before replacing an existing editor.
+
+Run `.\spellcross_gr_encoder.exe <file.info or folder>` from a terminal to
+encode graphics described by exported .info files. Run it with `--help` for
+options.
 
 The ZIP includes optional render_unit_model.py, but converting new 3D unit
 models additionally requires locally installed Blender.
@@ -108,7 +114,9 @@ only creates local files. There is no automatic push or release.
 Before publishing, unpack the archive **outside the repository** and verify
 that the editor opens without a local game checkout, prompts for original
 game data, can open a .DEF/.DTA mission, save to a new file and reopen it.
-Verify any optional Blender model conversion you intend to advertise.
+Run `spellcross_gr_encoder.exe --help` from the extracted folder to verify
+that the encoder can load its runtime DLLs. Verify any optional Blender
+model conversion you intend to advertise.
 
 If the build fails, check that the v145 toolset and matching wxWidgets x64
 libraries are installed. If a wxWidgets DLL is missing, pass the correct

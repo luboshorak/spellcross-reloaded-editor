@@ -89,7 +89,7 @@ For a **standalone Windows x64 editor release** (no game build, no game data and
 .\packaging\Build-EditorRelease.ps1 -Version 0.1.0 -WxRoot 'C:\vcpkg\installed\x64-windows'
 ```
 
-The editor-only ZIP and SHA256 appear in `dist/`. Add `-Publish` only when you want to create the separate `editor-vVERSION` GitHub release **in this editor repository**. Publishing requires a clean, pushed editor `main` branch and `gh` CLI authentication. See [standalone release instructions](./packaging/README.md) for prerequisites, validation and options.
+The ZIP in `dist/` includes the editor, the standalone graphics encoder, and their runtime DLLs. A SHA256 file is written alongside it. Add `-Publish` only when you want to create the separate `editor-vVERSION` GitHub release **in this editor repository**. Publishing requires a clean, pushed editor `main` branch and `gh` CLI authentication. See [standalone release instructions](./packaging/README.md) for prerequisites, validation and options.
 
 For editor-only development, open `source/spellcross_map_editor.sln` from this repository. Reloaded pins the editor as a Git submodule at `external/map-editor`, so new editor commits are not automatically picked up by the game repository.
 
