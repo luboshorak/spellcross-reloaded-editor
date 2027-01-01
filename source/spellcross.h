@@ -83,6 +83,8 @@ private:
 	FSarchive* info_fs;
 
 public:
+	// Read-only access for exporting original missions from the loaded archive.
+	FSarchive* GetCommonArchive() const { return common_fs; }
 	// data paths
 	std::wstring data_path;
 	std::wstring cd_data_path;
