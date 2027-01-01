@@ -53,6 +53,7 @@ function Find-Tool([string]$Name, [string]$VsWhereGlob) {
 Assert-File $project
 Assert-File $tool
 Assert-File (Join-Path $root 'LICENSE')
+Assert-File (Join-Path $root 'LICENSE-Reloaded-Importer.txt')
 $assetFiles = @('COMMON.fs', 'DEVAST.con', 'DEVAST.fs', 'PUST.con',
                 'PUST.fs', 'T11.FS', 'T11.con', 'font_spellcross_7pix.fnt',
                 'font_spellcross_14pix.fnt', 'units.fsa')
@@ -134,6 +135,7 @@ $stageData = Join-Path $stage 'data'
 New-Item -ItemType Directory -Path $stageData -Force | Out-Null
 Copy-Item -LiteralPath $exe, $encoder -Destination $stage
 Copy-Item -LiteralPath $tool -Destination (Join-Path $stage 'render_unit_model.py')
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE-Reloaded-Importer.txt') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
 foreach ($f in $assetFiles) {
     Copy-Item -LiteralPath (Join-Path $assets $f) -Destination (Join-Path $stageData $f)
@@ -216,6 +218,8 @@ At first start choose an original Spellcross .iso file, a CD or mounted
 image with INSTALL.DTA, an installed DATA folder, or individual archives.
 A local ISO can be imported directly without mounting it. The editor can
 also reuse game data already configured in a combined Reloaded installation.
+To change sources later use File > Game data setup. Standalone missions
+are in temp/COMMON. Existing files are preserved unless you confirm repair.
 
 The included data/COMMON.fs is auxiliary EDITOR data, NOT the retail
 game COMMON.FS. No commercial game data or Reloaded game executable

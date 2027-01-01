@@ -44,51 +44,11 @@
 #include "spellcross.h"
 #include "map.h"
 
-// load history of paths from INI
-std::filesystem::path iniLoadPathHist(CSimpleIniA &ini, std::string section, std::string key, std::vector<std::filesystem::path> &list, int count=10)
-{
-    std::filesystem::path main_path;
-    list.clear();
-    for(int k = 0; k < count; k++)
-    {
-        std::string hkey = key;
-        if(k)
-            hkey = string_format("%s<%d>",key.c_str(),k);
-        std::filesystem::path path = char2wstring(ini.GetValue(section.c_str(), hkey.c_str(), ""));
-        if(!k)
-            main_path = path;
-        if(path.empty() || !std::filesystem::exists(path))
-            continue;
-        list.push_back(path);
-    }
-    return(main_path);
-}
+wxIMPLEMENT_APP(MyApp);
 
-// save history of paths to INI
-void iniSavePathHist(CSimpleIniA& ini,std::string section,std::string key,std::filesystem::path path, std::vector<std::filesystem::path>& list,std::string comment="",int count=10)
+bool MyApp::SelectGameData(wxWindow* parent)
 {
-    std::vector<std::filesystem::path> paths;
-    for(auto &item: list)
-        if(item.empty() || std::filesystem::exists(item))
-            paths.push_back(item);
-    // prepend no-path if not in history
-    if(!paths.empty() && !paths[0].empty() && path.empty())
-        paths.insert(paths.begin(), path);
-
-    
-    for(int k = 0; k < count; k++)
-    {
-        std::string hkey = key;
-        if(k)
-            hkey = string_format("%s<%d>",key.c_str(),k);
-        std::filesystem::path path = "";
-        if(k < paths.size())
-            path = paths[k];        
-        const char *com = NULL;
-        if(!k)
-            com = comment.c_str();
-        ini.SetValue(section.c_str(), hkey.c_str(),wstring2string(path.wstring()).c_str(),com);
-    }    
+    return reloaded_bootstrap::Prepare(ini, GetExecutableDir(), m_config, parent, true);
 }
 
 // spellcross data loader ui
@@ -96,8 +56,17 @@ int MainFrame::LoadSpellData(wxWindow *parent, SpellConfig &config, SpellData *&
 {
     while(true)
     {
+        // Observe the same decoded archives on startup, setup changes and retries.
+        const auto dir = GetExecutableDir();
+        const auto root = reloaded_sources::FindWorkspaceRoot(dir);
+        const bool standalone = !reloaded_sources::IsFile(root / "Spellcross.exe");
+        StandaloneCache cache(dir / "temp");
+        if (standalone)
+            spell_data->inspect_archive = [&](FSarchive& archive) { cache.inspect(archive); };
         FormLoader form_loader(parent,spell_data,config,ID_LOADER_WIN);
-        if(form_loader.ShowModal())
+        const int failed = form_loader.ShowModal();
+        spell_data->inspect_archive = {};
+        if (failed)
         {
             auto error = form_loader.GetExitMessage();
 
@@ -110,23 +79,21 @@ int MainFrame::LoadSpellData(wxWindow *parent, SpellConfig &config, SpellData *&
             #endif
 
             // try again with different paths?
-            wxMessageDialog dial(parent,string_format("Loading Spellcross data failed! Loader reports:\n%s\n\nSome data files are missing? Modify search paths?",error.c_str()),"Loading Spellcross data",wxYES_NO | wxYES_DEFAULT |wxICON_ERROR);
+            wxMessageDialog dial(parent,string_format("Loading Spellcross data failed! Loader reports:\n%s\n\nChoose a different game data source?",error.c_str()),"Loading Spellcross data",wxYES_NO | wxYES_DEFAULT |wxICON_ERROR);
             if(dial.ShowModal() != wxID_YES)
             {             
                 // failed and no retry
                 return(1);
             }
 
-            // show config dialogue and try again
-            FormConfig form_config(parent,ID_CONFIG_WIN,&config);
-            form_config.ShowModal();
+            if (!wxGetApp().SelectGameData(parent))
+                return 1;
             continue;
         }
-        return(0);
+        return standalone && !cache.prepare() ? 1 : 0;
     }
 }
 
-wxIMPLEMENT_APP(MyApp);
 bool MyApp::OnInit()
 {
     spell_data = NULL;
@@ -141,59 +108,17 @@ bool MyApp::OnInit()
     const std::filesystem::path editor_config = reloaded_bootstrap::ConfigFile(editor_exe_dir);
     ini.LoadFile(editor_config.wstring().c_str());
 
-    std::filesystem::path game_dir, cd_dir, support_dir, mod_dir;
-    if (!reloaded_bootstrap::Prepare(ini, editor_exe_dir,
-                                     game_dir, cd_dir, support_dir, mod_dir))
+    if (!reloaded_bootstrap::Prepare(ini, editor_exe_dir, m_config))
         return false;
-
-    // spellcross data path
-    m_config.spell_path = iniLoadPathHist(ini, "SPELCROS", "spell_path",m_config.spell_path_hist);
-
-    // spellcross CD data path
-    m_config.spell_cd_path = iniLoadPathHist(ini,"SPELCROS","spellcd_path",m_config.spell_cd_path_hist);
-    
-    // spellcross mod data path
-    m_config.spell_mod_path = iniLoadPathHist(ini,"SPELCROS","mod_path",m_config.spell_mod_path_hist);
-
-    // hide warnings when loading maps?
-    m_config.hide_map_warnings = ini.GetBoolValue("STATE","hide_map_load_warnings",false);
-
-    // additional program data folder
-    m_config.spec_data_path = char2wstring(ini.GetValue("DATA","spec_data_path",""));
-    
-    // some additional metadata for units.fsu
-    m_config.units_aux_data_path = char2wstring(ini.GetValue("DATA","units_aux_data_path",""));
-
-    // load list of context paths for each terrain
-    std::list<CSimpleIniA::Entry> ini_sec_list;
-    ini.GetAllSections(ini_sec_list);
-    for(auto item: ini_sec_list)
-    {
-        auto tok = regexp_get(item.pItem,"TERRAIN::([^s]+)");
-        if(tok.size() != 1)
-            continue;
-        std::string terrain_section = "TERRAIN::" + tok[0];
-        std::filesystem::path cont_path = char2wstring(ini.GetValue(terrain_section.c_str(), "context_path"));
-        m_config.context_path.insert({tok[0], cont_path});
-    }
 
     // --- try load Spellcross data
     spell_data = new SpellData();
     const auto root = reloaded_sources::FindWorkspaceRoot(editor_exe_dir);
     const bool standalone = !reloaded_sources::IsFile(root / "Spellcross.exe");
-    StandaloneCache cache(editor_exe_dir / "temp");
-    if (standalone)
-        spell_data->inspect_archive = [&](FSarchive& archive) { cache.inspect(archive); };
     if(MainFrame::LoadSpellData(NULL, m_config, spell_data))
     {        
         OnExit();
         return(false);
-    }
-
-    spell_data->inspect_archive = {};
-    if (standalone && !cache.prepare()) {
-        OnExit();
-        return false;
     }
 
     // last export path
@@ -318,15 +243,12 @@ int MyApp::OnExit()
     m_tree_rand_rules.SaveINIpresets(&ini,"STATE","tree_randomizer_preset");
 
     // store sound/midi volumes
-    if(spell_data->sounds)
+    if(spell_data && spell_data->sounds)
         ini.SetLongValue("STATE", "sound_volume", 100.0*spell_data->sounds->channels->GetVolume());
-    if(spell_data->midi)
+    if(spell_data && spell_data->midi)
         ini.SetLongValue("STATE", "music_volume", 100.0*spell_data->midi->GetVolume());            
 
-    // save data paths
-    iniSavePathHist(ini,"SPELCROS","spell_path",m_config.spell_path, m_config.spell_path_hist,"; spellcross installation data folder");
-    iniSavePathHist(ini,"SPELCROS","spellcd_path",m_config.spell_cd_path, m_config.spell_cd_path_hist,"; spellcross CD copy data path");
-    iniSavePathHist(ini,"SPELCROS","mod_path",m_config.spell_mod_path, m_config.spell_mod_path_hist,"; spellcross mod path (optional)");
+    ini.SetBoolValue("STATE", "hide_map_load_warnings", m_config.hide_map_warnings);
 
     // Keep the View-menu cursor confinement setting across editor restarts.
     ini.SetBoolValue("STATE", "confine_cursor_fullscreen", m_confineCursorFullscreen);
@@ -389,8 +311,10 @@ MainFrame::MainFrame(SpellConfig* config, SpellMap *&map, SpellData *&spelldata,
     menuFile->Append(ID_SaveDEF,"&Save DEF map file","Save Spellcross map DEF file.");
     menuFile->Append(ID_NewMap,"&Ceate new Map\tCtrl-N","Create new map.");
     menuFile->AppendSeparator();
-    menuFile->Append(ID_Config,"Configuration","Open new Spellcross Map Editor configuration.");
+    menuFile->Append(ID_Config, "Game data setup...", "Select an ISO, installed game data, or mod folder.");
     menuFile->Append(ID_ReloadData,"Reload data","Reload Spellcross data.");
+    menuFile->AppendCheckItem(ID_HideMapWarnings, "Hide map loading warnings");
+    menuFile->Check(ID_HideMapWarnings, m_spell_config->hide_map_warnings);
     menuFile->AppendSeparator();
     menuFile->Append(wxID_EXIT);
     AssignSVGresourceToMenu(menuFile,ID_OpenMap,"IDR_OPEN3");
@@ -704,6 +628,11 @@ MainFrame::MainFrame(SpellConfig* config, SpellMap *&map, SpellData *&spelldata,
     Bind(wxEVT_MENU,&MainFrame::OnAbout, this, wxID_ABOUT);
     Bind(wxEVT_MENU,&MainFrame::OnConfig,this,ID_Config);
     Bind(wxEVT_MENU,&MainFrame::OnConfig,this,ID_ReloadData);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
+        m_spell_config->hide_map_warnings = event.IsChecked();
+        spell_map->hide_map_load_warnings = event.IsChecked();
+        wxGetApp().SetHideMapWarnings(event.IsChecked());
+    }, ID_HideMapWarnings);
     Bind(wxEVT_MENU,&MainFrame::OnExit, this, wxID_EXIT);
 
     Bind(wxEVT_MENU,&MainFrame::OnSwitchGameMode,this,ID_mmGameMode);
@@ -831,8 +760,7 @@ void MainFrame::OnAbout(wxCommandEvent& event)
 // run configuration
 void MainFrame::OnConfig(wxCommandEvent& event)
 {
-    bool is_reload = event.GetId() == ID_ReloadData;
-    m_tree_rand.Clear();
+    const bool is_reload = event.GetId() == ID_ReloadData;
     
     // close map
     std::filesystem::path map_path = "";
@@ -843,14 +771,11 @@ void MainFrame::OnConfig(wxCommandEvent& event)
             return;
         map_path = spell_map->GetTopPath();
     }
-    spell_map->Close();
+    if (!is_reload && !wxGetApp().SelectGameData(this))
+        return;
 
-    // show config dialogue
-    if(!is_reload)
-    {
-        FormConfig form_config(this,ID_CONFIG_WIN,m_spell_config);
-        form_config.ShowModal();
-    }
+    spell_map->Close();
+    m_tree_rand.Clear();
 
     // loose old spellcross data
     auto snd_vol = spell_data->sounds->channels->GetVolume();

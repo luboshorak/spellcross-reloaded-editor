@@ -1,137 +1,232 @@
-// UI-side portable startup, kept separate from Mašláň's map editor engine.
-// The imported data is owned by the user; none of it is committed to Git.
+// Source selection for the standalone and bundled Spellcross Reloaded Editor.
 #pragma once
+
 #include "reloaded_sources.h"
+#include "iso_download.h"
+#include "forms/form_config.h"
+#include <wx/choicdlg.h>
 #include <wx/dirdlg.h>
+#include <wx/filedlg.h>
 #include <wx/msgdlg.h>
+#include <wx/utils.h>
 
 namespace reloaded_bootstrap {
-namespace fs = std::filesystem;
-inline fs::path ConfigFile(const fs::path& executable_dir) {
-    return executable_dir / "config.ini";
+using namespace reloaded_sources;
+
+inline fs::path ConfigFile(const fs::path& executableDir) {
+    return executableDir / "config.ini";
 }
-inline bool Prepare(CSimpleIniA& ini, const fs::path& executable_dir,
-                    fs::path& data_dir, fs::path& cd_dir,
-                    fs::path& assets_dir, fs::path& mod_dir) {
-    using namespace reloaded_sources;
-    assets_dir = FindEditorAssets(executable_dir);
-    if (assets_dir.empty()) {
-        wxMessageBox("Editor support data are missing. Expected data/COMMON.fs, "
-                     "data/units.fsa and editor fonts near the executable or "
-                     "inside the checked-out editor repository.",
-                     "Spellcross Reloaded Editor", wxOK | wxICON_ERROR);
-        return false;
+
+inline std::string ConfigValue(const fs::path& path) {
+    const auto utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+}
+
+inline SourceFiles DiscoverGame(const fs::path& executableDir) {
+    const auto workspace = FindWorkspaceRoot(executableDir);
+    for (const auto& candidate : {
+            workspace / "config.ini",
+            workspace / "spellcross-remaster-main" / "source" / "config.ini",
+            workspace / "spellcross-remaster-main" / "builds" / "x64" / "Release" / "config.ini",
+            workspace / "spellcross-map-edit-main" / "source" / "config.ini",
+            workspace / "spellcross-map-edit-main" / "config.ini"}) {
+        if (candidate == ConfigFile(executableDir) || !IsFile(candidate)) continue;
+        CSimpleIniA gameIni;
+        gameIni.SetUnicode();
+        if (gameIni.LoadFile(candidate.wstring().c_str()) != SI_OK) continue;
+        auto files = ConfiguredFiles(gameIni, candidate);
+        if (Complete(files)) return files;
     }
 
-    // First respect what the user configured for the editor itself.
-    const auto config = ConfigFile(executable_dir);
-    const fs::path configured = ResolveValue(config, ini.GetValue("SPELCROS", "spell_path", ""));
-    const fs::path configured_cd = ResolveValue(config, ini.GetValue("SPELCROS", "spellcd_path", ""));
-    const fs::path configured_mod = ResolveValue(config, ini.GetValue("SPELCROS", "mod_path", ""));
-    if (HasGameCommon(configured)) data_dir = configured;
-    if (IsDir(configured_cd)) cd_dir = configured_cd;
-    if (IsDir(configured_mod)) mod_dir = configured_mod;
+    for (const auto& location : Ancestors(executableDir)) {
+        for (const auto& dir : {location / "game_data" / "DATA", location / "DATA",
+                location / "data" / "DATA", location / "spellcross-map-edit-main" / "game_data" / "DATA"}) {
+            SourceFiles files;
+            DiscoverIn(files, dir);
+            if (Complete(files)) return files;
+        }
+    }
+    return {};
+}
 
-    // Fall back to Reloaded's existing sources and its individual archive paths.
-    if (data_dir.empty()) {
-        const auto root = FindWorkspaceRoot(executable_dir);
-        for (const auto& old_ini : {
-                 root / "spellcross-map-edit-main" / "source" / "config.ini",
-                 root / "spellcross-map-edit-main" / "config.ini",
-                 root / "config.ini" }) {
-            ReadArchiveOverrides(old_ini);
-            const auto found = FromReloadedIni(old_ini);
-            if (!found.data_dir.empty()) { data_dir = found.data_dir; cd_dir = found.cd_dir; break; }
-            // Separate per-file roots can be supported only when the required
-            // archives can actually be found in a single compatible root.
-            for (const auto& candidate : found.extra_dirs)
-                if (HasGameCommon(candidate)) {
-                    data_dir = candidate;
-                    if (cd_dir.empty()) cd_dir = found.cd_dir;
+inline bool SelectArchives(wxWindow* parent, SourceFiles& files) {
+    for (const auto& req : Archives) {
+        if (!req.required || files.contains(Lower(req.name))) continue;
+        const wxString name = wxString::FromUTF8(req.name);
+        for (;;) {
+            wxFileDialog dialog(parent, "Locate " + name, wxEmptyString, name,
+                name + "|" + name + "|All files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+            if (dialog.ShowModal() != wxID_OK) return false;
+            const fs::path selected(dialog.GetPath().ToStdWstring());
+            if (!IsArchive(selected, req.name)) {
+                wxMessageBox("Select the original " + name + " archive.", "Spellcross game data",
+                    wxOK | wxICON_WARNING, parent);
+                continue;
+            }
+            files.emplace(Lower(req.name), selected);
+            DiscoverIn(files, selected.parent_path());
+            break;
+        }
+    }
+    return Complete(files);
+}
+
+inline bool SelectSources(wxWindow* parent, const fs::path& root,
+                          SourceFiles& files, fs::path& mod, bool allowModChange) {
+    for (;;) {
+        wxArrayString choices;
+        choices.Add("Select an ISO image (.iso) without mounting it");
+        choices.Add("Import from a CD, mounted ISO, or extracted CD folder");
+        choices.Add("Use an existing Spellcross DATA folder");
+        choices.Add("Select individual game archives");
+        choices.Add("Download CZ ISO (Spellcross_CS.iso) and import");
+        choices.Add("Download EN ISO (Spellcross_EN.iso) and import");
+        const int modIndex = static_cast<int>(choices.size());
+        const bool modOptions = allowModChange && Complete(files);
+        if (modOptions) {
+            choices.Add("Select a mod's MAKE folder");
+            if (!mod.empty()) choices.Add("Clear the configured mod folder");
+        }
+
+        wxSingleChoiceDialog dialog(parent, "Choose where the editor should get the original game data.",
+            "Spellcross Reloaded Editor - game data", choices);
+        dialog.SetSelection(0);
+        if (dialog.ShowModal() != wxID_OK) return false;
+
+        const int option = dialog.GetSelection();
+        if (modOptions && option >= modIndex) {
+            if (option == modIndex + 1) {
+                mod.clear();
+                return true;
+            }
+            wxDirDialog directory(parent, "Select a mod's MAKE folder", wxString(mod.wstring()),
+                wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+            if (directory.ShowModal() != wxID_OK) continue;
+            mod = fs::path(directory.GetPath().ToStdWstring());
+            return true;
+        }
+
+        SourceFiles selected;
+        std::string error;
+        const auto imports = root / "game_data" / "imports";
+        if (option == 4 || option == 5) {
+            fs::path image;
+            if (!DownloadOriginalSpellcrossIso(root, option == 4, image))
+                continue;
+            wxBusyCursor busy;
+            ImportGameData(image, true, imports, selected, error);
+        } else if (option == 0) {
+            wxFileDialog image(parent, "Select an original Spellcross ISO", wxEmptyString, wxEmptyString,
+                "ISO images (*.iso)|*.iso|All files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+            if (image.ShowModal() != wxID_OK) continue;
+            wxBusyCursor busy;
+            ImportGameData(fs::path(image.GetPath().ToStdWstring()), true, imports, selected, error);
+        } else if (option == 3) {
+            if (!SelectArchives(parent, selected)) continue;
+        } else {
+            wxDirDialog directory(parent, option == 1 ? "Select the CD root or CD DATA folder" :
+                "Select the installed game root or DATA folder", wxEmptyString,
+                wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+            if (directory.ShowModal() != wxID_OK) continue;
+            const fs::path path(directory.GetPath().ToStdWstring());
+            if (option == 1) {
+                wxBusyCursor busy;
+                ImportGameData(path, false, imports, selected, error);
+            } else {
+                const auto data = FileIn(path, "COMMON.FS").empty() ? path / "DATA" : path;
+                DiscoverIn(selected, data);
+                DiscoverIn(selected, data / "CD");
+            }
+        }
+
+        if (Complete(selected)) {
+            files = std::move(selected);
+            // A mod selected for a different edition must be enabled explicitly.
+            mod.clear();
+            return true;
+        }
+        if (error.empty()) {
+            for (const auto& req : Archives) {
+                if (req.required && !selected.contains(Lower(req.name))) {
+                    error = std::string("The selected source is missing ") + req.name + ".";
                     break;
                 }
-            if (!data_dir.empty()) break;
-        }
-    }
-    if (data_dir.empty()) data_dir = FindGameData(executable_dir);
-
-    if (data_dir.empty()) {
-        const int choice = wxMessageBox(
-            "No Spellcross installation data were found.\n\n"
-            "YES: Import from original game CD / mounted ISO "
-            "(choose its root folder or DATA folder).\n"
-            "NO: Select an existing folder containing COMMON.FS.\n"
-            "CANCEL: Exit without changing game data.",
-            "Spellcross game data", wxYES_NO | wxCANCEL | wxICON_QUESTION);
-        if (choice == wxCANCEL) return false;
-        wxDirDialog dialog(nullptr, choice == wxYES ?
-            "Select original Spellcross CD root or DATA folder" :
-            "Select the folder containing COMMON.FS", "",
-            wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-        if (dialog.ShowModal() != wxID_OK) return false;
-        const fs::path selected(dialog.GetPath().ToStdWstring());
-        if (choice == wxYES) {
-            auto install = FindInstallDta(selected);
-            if (install.empty()) {
-                wxMessageBox("INSTALL.DTA was not found in the selected folder or its DATA subfolder.",
-                             "Spellcross import", wxOK | wxICON_ERROR);
-                return false;
-            }
-            // User data are installed alongside the Reloaded workspace, never
-            // into source control or into the Mašláň editor's auxiliary data.
-            const auto root = FindWorkspaceRoot(executable_dir);
-            const fs::path destination = root / "game_data" / "DATA";
-            const bool preserve = !IsFile(root / "Spellcross.exe");
-            std::error_code ec;
-            if (preserve && IsDir(destination) && !fs::is_empty(destination, ec) &&
-                wxMessageBox("Incomplete game data in " + wxString(destination.wstring()) +
-                    "\n\nImport missing files only? Existing files will be kept.",
-                    "Spellcross import", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxYES)
-                return false;
-            std::vector<fs::path> imported;
-            std::string error;
-            if (!ExtractInstallDtaDataFiles(install, destination, imported, error, preserve)) {
-                wxMessageBox(wxString::FromUTF8(error.c_str()), "Spellcross import", wxOK | wxICON_ERROR);
-                return false;
-            }
-            CopyCdSidecar(install.parent_path(), destination, preserve, "INFO.FS");
-            CopyCdSidecar(install.parent_path(), destination, preserve, "MOVIE.FS");
-            CopyCdSidecar(install.parent_path(), destination, preserve, "MOVIES.FS", "MOVIE.FS");
-            CopyCdSidecar(install.parent_path(), destination, preserve, "SPEAKER.FS");
-            data_dir = destination;
-            cd_dir = destination;
-        } else {
-            data_dir = selected;
-            if (!HasGameCommon(data_dir)) {
-                wxMessageBox("Selected folder does not contain COMMON.FS.",
-                             "Spellcross game data", wxOK | wxICON_ERROR);
-                return false;
             }
         }
+        wxMessageBox(wxString::FromUTF8(error.c_str()), "Spellcross game data",
+            wxOK | wxICON_WARNING, parent);
     }
+}
 
-    if (cd_dir.empty()) cd_dir = data_dir;
-    if (mod_dir.empty()) mod_dir.clear();
-    if (ini.GetValue("STATE", "last_map", nullptr) == nullptr)
-        ini.SetValue("STATE", "last_map", "");
-    ini.SetValue("SPELCROS", "spell_path", data_dir.string().c_str());
-    ini.SetValue("SPELCROS", "spellcd_path", cd_dir.string().c_str());
-    if (!mod_dir.empty())
-        ini.SetValue("SPELCROS", "mod_path", mod_dir.string().c_str());
-    // An absolute path is intentional: std::filesystem::path / absolute path
-    // discards the left operand in the legacy FormLoader.
-    ini.SetValue("DATA", "spec_data_path", assets_dir.string().c_str());
-    ini.SetValue("DATA", "units_aux_data_path", (assets_dir / "units.fsa").string().c_str());
-    for (const auto* terrain : {"T11", "PUST", "DEVAST"}) {
-        const auto key = std::string("TERRAIN::") + terrain;
-        const fs::path ctx = assets_dir / (std::string(terrain) + ".con");
-        if (IsFile(ctx)) ini.SetValue(key.c_str(), "context_path", ctx.string().c_str());
-    }
-    if (ini.SaveFile(config.wstring().c_str()) != SI_OK) {
-        wxMessageBox("Cannot save editor configuration alongside its executable.",
-                     "Spellcross configuration", wxOK | wxICON_ERROR);
+inline bool Prepare(CSimpleIniA& ini, const fs::path& executableDir, SpellConfig& config,
+                    wxWindow* parent = nullptr, bool chooseSource = false) {
+    const auto assets = FindEditorAssets(executableDir);
+    if (assets.empty()) {
+        wxMessageBox("Editor support data are missing. Reinstall the editor with its bundled data folder.",
+            "Spellcross Reloaded Editor", wxOK | wxICON_ERROR, parent);
         return false;
     }
+
+    const auto iniPath = ConfigFile(executableDir);
+    auto files = ConfiguredFiles(ini, iniPath);
+    auto mod = ResolveValue(iniPath, ini.GetValue("SPELCROS", "mod_path", ""));
+    if (!IsDir(mod)) mod.clear();
+    if (!chooseSource && !Complete(files)) {
+        if (!files.empty() || ini.GetValue("FILES", "common_fs", nullptr)) {
+            if (wxMessageBox("Configured game archives are incomplete. Choose a new source? "
+                             "Existing data will be preserved.", "Spellcross game data",
+                             wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, parent) != wxYES)
+                return false;
+        } else {
+            files = DiscoverGame(executableDir);
+        }
+    }
+    if (chooseSource || !Complete(files)) {
+        const auto workspace = FindWorkspaceRoot(executableDir);
+        const auto root = IsFile(workspace / "Spellcross.exe") ? workspace : executableDir;
+        if (!SelectSources(parent, root, files, mod, chooseSource)) return false;
+    }
+
+    const auto data = files.at("common.fs").parent_path();
+    const auto cd = files.at("info.fs").parent_path();
+    CSimpleIniA updated;
+    updated.SetUnicode();
+    std::string settings;
+    ini.Save(settings);
+    updated.LoadData(settings);
+    for (const auto& req : Archives) {
+        const auto it = files.find(Lower(req.name));
+        const auto value = it == files.end() ? std::string() : ConfigValue(it->second);
+        updated.SetValue("FILES", req.key, value.c_str(), nullptr, true);
+    }
+    updated.Delete("FILES", "movies_fs");
+    updated.SetValue("SPELCROS", "spell_path", ConfigValue(data).c_str(), nullptr, true);
+    updated.SetValue("SPELCROS", "spellcd_path", ConfigValue(cd).c_str(), nullptr, true);
+    updated.SetValue("SPELCROS", "mod_path", ConfigValue(mod).c_str(), nullptr, true);
+    if (updated.SaveFile(iniPath.wstring().c_str()) != SI_OK) {
+        wxMessageBox("Cannot save the editor configuration beside its executable.",
+            "Spellcross game data", wxOK | wxICON_ERROR, parent);
+        return false;
+    }
+
+    settings.clear();
+    updated.Save(settings);
+    ini.Reset();
+    ini.LoadData(settings);
+    ArchiveOverrides() = std::move(files);
+
+    config.spell_path = data;
+    config.spell_cd_path = cd;
+    config.spell_mod_path = mod;
+    config.spec_data_path = assets;
+    config.units_aux_data_path = assets / "units.fsa";
+    for (const auto* terrain : {"T11", "PUST", "DEVAST"}) {
+        const auto section = std::string("TERRAIN::") + terrain;
+        const auto context = ResolveValue(iniPath, ini.GetValue(section.c_str(), "context_path", ""));
+        config.context_path[terrain] = IsFile(context) ? context : assets / (std::string(terrain) + ".con");
+    }
+    config.hide_map_warnings = ini.GetBoolValue("STATE", "hide_map_load_warnings", false);
     return true;
 }
+
 } // namespace reloaded_bootstrap

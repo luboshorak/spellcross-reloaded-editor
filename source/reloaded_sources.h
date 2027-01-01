@@ -8,14 +8,17 @@
 #include "SimpleIni.h"
 #include <windows.h>
 #include <cstdio>
+#include "iso9660_import.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -77,7 +80,8 @@ inline fs::path FindEditorAssets(const fs::path& exe_dir) {
 inline fs::path FindWorkspaceRoot(const fs::path& exe_dir) {
     for (const auto& dir : Ancestors(exe_dir)) {
         // Developer checkout.
-        if (IsDir(dir / "spellcross-map-edit-main")) return dir;
+        if (IsDir(dir / "spellcross-remaster-main") ||
+            IsDir(dir / "spellcross-map-edit-main")) return dir;
         // Portable combined release: Spellcross.exe at the root, editor in
         // Editor/. Its root config.ini and game_data/ belong to both tools.
         if (IsFile(dir / "Spellcross.exe") &&
@@ -86,42 +90,10 @@ inline fs::path FindWorkspaceRoot(const fs::path& exe_dir) {
     return exe_dir;
 }
 
-inline bool HasGameCommon(const fs::path& dir) {
-    return !FileIn(dir, "COMMON.FS").empty() &&
-           !FileIn(dir, "UNITS.FSU").empty() &&
-           !FileIn(dir, "TEXTS.FS").empty();
-}
-
-inline fs::path FindGameData(const fs::path& exe_dir) {
-    for (const auto& dir : Ancestors(exe_dir)) {
-        const std::array<fs::path, 5> candidates = {
-            dir / "game_data" / "DATA",
-            dir / "spellcross-map-edit-main" / "game_data" / "DATA",
-            dir / "DATA",
-            dir / "data" / "DATA",
-            dir / "spellcross-map-edit-main" / "DATA"
-        };
-        for (const auto& c : candidates) if (HasGameCommon(c)) return c;
-    }
-    return {};
-}
-
-inline fs::path FindOriginalIni(const fs::path& exe_dir) {
-    for (const auto& dir : Ancestors(exe_dir)) {
-        for (const auto& c : {
-            dir / "spellcross-map-edit-main" / "source" / "config.ini",
-            dir / "spellcross-map-edit-main" / "config.ini",
-            dir / "config.ini"
-        }) {
-            if (IsFile(c) && c != (exe_dir / "config.ini")) return c;
-        }
-    }
-    return {};
-}
-
 inline fs::path ResolveValue(const fs::path& ini_file, const char* value) {
     if (!value || !*value) return {};
-    fs::path rel = fs::u8path(value);
+    const std::string_view utf8(value);
+    fs::path rel(std::u8string(utf8.begin(), utf8.end()));
     if (rel.is_absolute()) return rel.lexically_normal();
     auto a = ini_file.parent_path() / rel;
     if (IsFile(a) || IsDir(a)) return a.lexically_normal();
@@ -132,79 +104,74 @@ inline fs::path ResolveValue(const fs::path& ini_file, const char* value) {
     return a.lexically_normal();
 }
 
-struct Discovered {
-    fs::path data_dir;
-    fs::path cd_dir;
-    std::vector<fs::path> extra_dirs;
+struct ArchiveRequirement {
+    const char* key;
+    const char* name;
+    bool required;
 };
 
-inline void AddDir(std::vector<fs::path>& dirs, const fs::path& dir) {
-    if (!IsDir(dir)) return;
-    auto normalized = dir.lexically_normal();
-    if (std::find(dirs.begin(), dirs.end(), normalized) == dirs.end()) dirs.push_back(normalized);
+// The editor's research and sound tools require these two archives even
+// though the game can start with fewer of its optional resources.
+inline constexpr ArchiveRequirement Archives[] = {
+    {"common_fs", "COMMON.FS", true}, {"info_fs", "INFO.FS", true},
+    {"t11_fs", "T11.FS", true}, {"pust_fs", "PUST.FS", true},
+    {"devast_fs", "DEVAST.FS", true}, {"units_fsu", "UNITS.FSU", true},
+    {"texts_fs", "TEXTS.FS", true}, {"samples_fs", "SAMPLES.FS", true},
+    {"research_fs", "RESEARCH.FS", true}, {"music_fs", "MUSIC.FS", false},
+    {"movie_fs", "MOVIE.FS", false}, {"speaker_fs", "SPEAKER.FS", false}
+};
+
+using SourceFiles = std::map<std::string, fs::path>;
+
+inline bool IsArchive(const fs::path& path, const char* name) {
+    std::error_code ec;
+    return IsFile(path) && Lower(path.filename().string()) == Lower(name) &&
+           fs::file_size(path, ec) > 0 && !ec;
 }
 
-inline Discovered FromReloadedIni(const fs::path& ini_file) {
-    Discovered result;
-    if (!IsFile(ini_file)) return result;
-    CSimpleIniA ini;
-    ini.SetUnicode();
-    if (ini.LoadFile(ini_file.wstring().c_str()) != SI_OK) return result;
-    const auto base = ResolveValue(ini_file, ini.GetValue("SPELCROS", "spell_path", ""));
-    const auto cd = ResolveValue(ini_file, ini.GetValue("SPELCROS", "spellcd_path", ""));
-    if (HasGameCommon(base)) result.data_dir = base;
-    if (IsDir(cd)) result.cd_dir = cd;
+inline bool Complete(const SourceFiles& files) {
+    return std::all_of(std::begin(Archives), std::end(Archives), [&](const auto& req) {
+        return !req.required || files.contains(Lower(req.name));
+    });
+}
 
-    const std::array<const char*, 13> keys = {
-        "common_fs", "info_fs", "t11_fs", "pust_fs", "devast_fs",
-        "units_fsu", "texts_fs", "samples_fs", "music_fs",
-        "research_fs", "movie_fs", "speaker_fs", "movies_fs"
-    };
-    for (const auto* key : keys) {
-        auto archive = ResolveValue(ini_file, ini.GetValue("FILES", key, ""));
-        if (!IsFile(archive)) continue;
-        AddDir(result.extra_dirs, archive.parent_path());
-        if (std::string(key) == "common_fs" && result.data_dir.empty())
-            result.data_dir = archive.parent_path();
-        if (std::string(key) == "info_fs" && result.cd_dir.empty())
-            result.cd_dir = archive.parent_path();
+inline void DiscoverIn(SourceFiles& files, const fs::path& dir) {
+    for (const auto& req : Archives) {
+        const auto key = Lower(req.name);
+        if (files.contains(key)) continue;
+        auto path = FileIn(dir, req.name);
+        if (key == "movie.fs" && path.empty()) path = FileIn(dir, "MOVIES.FS");
+        if (IsArchive(path, req.name) || (key == "movie.fs" && IsArchive(path, "MOVIES.FS")))
+            files.emplace(key, std::move(path));
     }
-    return result;
 }
 
-// Reloaded stores individual absolute/relative archives in [FILES].
-// Keep them as direct references; a single "game folder" can no longer
-// represent every installation layout.
-inline std::map<std::string, fs::path>& ArchiveOverrides() {
-    static std::map<std::string, fs::path> paths;
+inline SourceFiles ConfiguredFiles(const CSimpleIniA& ini, const fs::path& iniPath) {
+    SourceFiles files;
+    for (const auto& req : Archives) {
+        const auto key = Lower(req.name);
+        auto path = ResolveValue(iniPath, ini.GetValue("FILES", req.key, ""));
+        if (key == "movie.fs" && path.empty())
+            path = ResolveValue(iniPath, ini.GetValue("FILES", "movies_fs", ""));
+        if (IsArchive(path, req.name) || (key == "movie.fs" && IsArchive(path, "MOVIES.FS")))
+            files.emplace(key, std::move(path));
+    }
+
+    const auto data = ResolveValue(iniPath, ini.GetValue("SPELCROS", "spell_path", ""));
+    const auto cd = ResolveValue(iniPath, ini.GetValue("SPELCROS", "spellcd_path", ""));
+    DiscoverIn(files, data);
+    if (!data.empty()) DiscoverIn(files, data / "CD");
+    DiscoverIn(files, cd);
+    for (const auto* key : {"common.fs", "info.fs"}) {
+        const auto it = files.find(key);
+        if (it != files.end()) DiscoverIn(files, it->second.parent_path());
+    }
+    return files;
+}
+
+inline SourceFiles& ArchiveOverrides() {
+    static SourceFiles paths;
     return paths;
-}
-
-inline void ReadArchiveOverrides(const fs::path& ini_path) {
-    if (!IsFile(ini_path)) return;
-    CSimpleIniA ini;
-    ini.SetUnicode();
-    if (ini.LoadFile(ini_path.wstring().c_str()) != SI_OK) return;
-    const std::array<std::pair<const char*, const char*>, 13> keys = {{
-        {"common_fs", "COMMON.FS"},
-        {"info_fs", "INFO.FS"},
-        {"t11_fs", "T11.FS"},
-        {"pust_fs", "PUST.FS"},
-        {"devast_fs", "DEVAST.FS"},
-        {"units_fsu", "UNITS.FSU"},
-        {"texts_fs", "TEXTS.FS"},
-        {"samples_fs", "SAMPLES.FS"},
-        {"music_fs", "MUSIC.FS"},
-        {"research_fs", "RESEARCH.FS"},
-        {"movie_fs", "MOVIE.FS"},
-        {"speaker_fs", "SPEAKER.FS"},
-        {"movies_fs", "MOVIES.FS"}
-    }};
-    for (const auto& [key, name] : keys) {
-        auto value = ResolveValue(ini_path, ini.GetValue("FILES", key, ""));
-        if (IsFile(value) && Lower(value.filename().string()) == Lower(name))
-            ArchiveOverrides()[Lower(name)] = value;
-    }
 }
 
 inline fs::path FindOverriddenArchive(const std::string& filename) {
@@ -294,26 +261,6 @@ inline bool ReadInstallIndex(const fs::path& src, std::vector<std::string>& dirs
     return true;
 }
 
-inline bool SegmentMatches(std::ifstream& src, const InstallEntry& e, const fs::path& dst) {
-    std::error_code ec;
-    if (!IsFile(dst) || fs::file_size(dst, ec) != e.size || ec) return false;
-    std::ifstream old(dst, std::ios::binary);
-    if (!old) return false;
-    src.clear();
-    src.seekg(e.offset, std::ios::beg);
-    std::vector<char> left(1024 * 1024), right(left.size());
-    std::uint64_t remain = e.size;
-    while (remain > 0) {
-        size_t n = static_cast<size_t>(std::min<std::uint64_t>(remain, left.size()));
-        src.read(left.data(), static_cast<std::streamsize>(n));
-        old.read(right.data(), static_cast<std::streamsize>(n));
-        if (!src || !old || !std::equal(left.begin(), left.begin() + n, right.begin()))
-            return false;
-        remain -= n;
-    }
-    return true;
-}
-
 // Create staging files exclusively. A previous interrupted import or a
 // concurrent editor may own the first .partial name.
 template<typename Writer>
@@ -333,12 +280,11 @@ inline bool WriteViaPartial(const fs::path& dst, bool replace, Writer write) {
     return false;
 }
 
-// Import only the DOS installer's DATA directory. Do not overwrite a matching
-// archive; use a temporary .partial file before replacing a changed copy.
+// Each import owns a newly created destination. Never reuse an earlier
+// edition to fill holes in a damaged or incomplete image.
 inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& target,
-                                       std::vector<fs::path>& imported, std::string& error,
-                                       bool preserve_existing) {
-    imported.clear();
+                                       std::string& error) {
+    bool foundData = false;
     std::vector<std::string> dirs;
     std::vector<InstallEntry> files;
     if (!ReadInstallIndex(src, dirs, files, error)) return false;
@@ -357,11 +303,10 @@ inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& targ
             e.name.find('\\') != std::string::npos ||
             e.name.find(':') != std::string::npos) continue;
         auto dst = target / e.name;
-        if ((preserve_existing && IsFile(dst)) || SegmentMatches(in, e, dst)) { imported.push_back(dst); continue; }
         in.clear();
         in.seekg(e.offset, std::ios::beg);
         if (!in) { error = "Cannot seek to " + e.name; return false; }
-        if (!WriteViaPartial(dst, !preserve_existing, [&](FILE* out) {
+        if (!WriteViaPartial(dst, false, [&](FILE* out) {
             std::uint64_t remain = e.size;
             while (remain) {
                 size_t n = static_cast<size_t>(std::min<std::uint64_t>(remain, buf.size()));
@@ -374,19 +319,92 @@ inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& targ
             error = "Cannot extract " + dst.string();
             return false;
         }
-        imported.push_back(dst);
+        foundData = true;
     }
-    if (imported.empty()) { error = "No DATA payload in INSTALL.DTA"; return false; }
+    if (!foundData) { error = "No DATA payload in INSTALL.DTA"; return false; }
     return true;
 }
 
-inline void CopyCdSidecar(const fs::path& cd_data_dir, const fs::path& target,
-                          bool preserve_existing, const std::string& name, const std::string& alias = "") {
-    const auto src = FileIn(cd_data_dir, name);
-    if (src.empty()) return;
+// Match the game's import isolation. Validate a fresh edition before making it
+// available to the configuration, and never write to the mounted CD or ISO.
+inline bool ImportGameData(const fs::path& input, bool fromIso, const fs::path& imports,
+                           SourceFiles& files, std::string& error) {
+    spellcross_iso::Reader iso;
+    fs::path installer;
+    if (fromIso) {
+        if (!iso.Open(input, error)) return false;
+    } else {
+        installer = FindInstallDta(input);
+        if (installer.empty()) {
+            error = "INSTALL.DTA was not found. Select the CD root or its DATA folder.";
+            return false;
+        }
+    }
+
     std::error_code ec;
-    fs::copy_file(src, target / (alias.empty() ? name : alias),
-                  preserve_existing ? fs::copy_options::skip_existing : fs::copy_options::overwrite_existing, ec);
+    fs::create_directories(imports, ec);
+    if (ec) {
+        error = "Cannot create the game-data imports directory: " + ec.message();
+        return false;
+    }
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    fs::path destination;
+    for (unsigned attempt = 0; attempt < 64; ++attempt) {
+        auto candidate = imports / ("DATA-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate, ec)) {
+            destination = std::move(candidate);
+            break;
+        }
+        if (ec) break;
+    }
+    if (destination.empty()) {
+        error = "Cannot create a separate folder for this import.";
+        return false;
+    }
+    const auto failed = [&]() {
+        std::error_code ignored;
+        fs::remove_all(destination, ignored);
+        return false;
+    };
+
+    if (fromIso) {
+        installer = destination / "INSTALL.DTA.iso-import";
+        if (!iso.ExtractDataFile("INSTALL.DTA", installer, error)) return failed();
+    }
+
+    if (!ExtractInstallDtaDataFiles(installer, destination, error)) return failed();
+    if (fromIso && !fs::remove(installer, ec)) {
+        error = "Cannot remove the temporary copy of INSTALL.DTA.";
+        return failed();
+    }
+
+    const auto copySidecar = [&](const char* name, const char* target) {
+        if (fromIso) {
+            return !iso.HasDataFile(name) || iso.ExtractDataFile(name, destination / target, error);
+        }
+        const auto path = FileIn(installer.parent_path(), name);
+        if (path.empty()) return true;
+        fs::copy_file(path, destination / target, fs::copy_options::overwrite_existing, ec);
+        if (!ec) return true;
+        error = std::string("Cannot copy ") + name + ": " + ec.message();
+        return false;
+    };
+
+    const bool hasMovie = fromIso ? iso.HasDataFile("MOVIE.FS") :
+        !FileIn(installer.parent_path(), "MOVIE.FS").empty();
+    if (!copySidecar("INFO.FS", "INFO.FS") || !copySidecar("SPEAKER.FS", "SPEAKER.FS") ||
+        !copySidecar(hasMovie ? "MOVIE.FS" : "MOVIES.FS", "MOVIE.FS")) return failed();
+
+    SourceFiles imported;
+    DiscoverIn(imported, destination);
+    for (const auto& req : Archives) {
+        if (req.required && !imported.contains(Lower(req.name))) {
+            error = std::string("The selected edition does not contain ") + req.name + ".";
+            return failed();
+        }
+    }
+    files = std::move(imported);
+    return true;
 }
 
 } // namespace reloaded_sources

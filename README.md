@@ -71,7 +71,17 @@ Keep backups, especially when modifying original missions. These tools are still
 
 Neither repository includes the commercial Spellcross archives. You'll need data from your own copy.
 
-The **game** can import a raw ISO 9660 `.iso` directly. The **editor's own standalone import flow** uses a mounted CD/ISO folder or `DATA/INSTALL.DTA`, but it can reuse archives already imported by Reloaded. The editor also needs its supplied `data/` support files; its `COMMON.fs` is *not* the retail game's `COMMON.FS`.
+For standalone use, extract the editor ZIP to a writable folder and run
+`spellcross_map_editor.exe`. Select the original ISO 9660 image directly,
+a mounted or extracted CD, an installed DATA folder or individual archives.
+Use **File → Game data setup** to change the selection later.
+
+ISO and CD imports go to a fresh directory under `game_data/imports`.
+Keep the supplied editor `data/` folder separate from the original archives.
+The standalone editor prepares `temp/COMMON` and the terrain directories,
+then opens the first mission if there is no saved or requested map.
+Review any proposed repairs before confirming. The editor keeps existing
+maps when switching sources. For separate editions use separate editor folders.
 
 ## Build from source
 
@@ -91,7 +101,7 @@ For a **standalone Windows x64 editor release** (no game build, no game data and
 
 The editor-only ZIP and SHA256 appear in `dist/`. Add `-Publish` only when you want to create the separate `editor-vVERSION` GitHub release **in this editor repository**. Publishing requires a clean, pushed editor `main` branch and `gh` CLI authentication. See [standalone release instructions](./packaging/README.md) for prerequisites, validation and options.
 
-For editor-only development, open `source/spellcross_map_editor.sln` from this repository. Reloaded pins the editor as a Git submodule at `external/map-editor`, so new editor commits are not automatically picked up by the game repository.
+For editor-only development, open `source/spellcross_map_editor.sln` from this repository. Reloaded pins the editor as a Git submodule at `external/map-editor`, and a workflow synchronizes editor source and data changes after merge.
 
 More on the build tools, optional `-WxRoot` and video inputs: [combined build guide](https://github.com/luboshorak/spellcross-reloaded/blob/main/packaging/README.md).
 

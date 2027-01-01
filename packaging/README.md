@@ -72,8 +72,8 @@ game's COMMON.FS archive.
 Extract to a writable directory and run spellcross_map_editor.exe. The
 editor's startup bootstrap looks for its own data/ files, writes a fresh
 config.ini and asks for original game data if it cannot find a valid path.
-A mounted original Spellcross CD/ISO can be selected for the standalone
-INSTALL.DTA import. Back up config.ini before replacing an existing editor.
+Select an original ISO directly, or select a mounted or extracted CD folder
+containing DATA/INSTALL.DTA. Back up config.ini before replacing an existing editor.
 
 The ZIP includes optional render_unit_model.py, but converting new 3D unit
 models additionally requires locally installed Blender.
@@ -121,6 +121,14 @@ does not trigger that synchronization. Existing game release mechanics and
 version numbers are unchanged.
 
 ## Standalone startup regression test
+
+To exercise the packaged Windows UI, pass a fresh release ZIP and a local
+Spellcross_CS.iso. The test rejects a truncated copy, selects the full image
+without mounting, checks the opened mission and restarts without reimporting.
+
+~~~powershell
+python tests/smoke_standalone_startup.py "$zip" "$iso"
+~~~
 
 After a Release x64 build, run the following command on Windows with the
 original installed DATA directory including INFO.FS. The optional second
