@@ -18,9 +18,10 @@
 #include "spell_palette.h"
 #include "spell_filter.h"
 
-#ifndef MINIMAL_SPRITES
+#if !defined(MINIMAL_SPRITES) || defined(ENCODE_SPRITES)
 #include "spell_graphics.h"
-#include "spell_filter.h"
+#endif
+#ifndef MINIMAL_SPRITES
 #include "map.h"
 #include "spellcross.h"
 #endif
@@ -1125,8 +1126,8 @@ AnimPNM::~AnimPNM()
 }
 
 // encode frames
-#ifndef MINIMAL_SPRITES
-int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<SpellGraphicItem>> &frames)
+#if !defined(MINIMAL_SPRITES) || defined(ENCODE_SPRITES)
+int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<SpellGraphicItem>> &frames,int x_offset,int y_offset)
 {
 	// try open file
 	ofstreamext fw(path,std::ios::out | std::ios::binary | std::ios::trunc);
@@ -1157,7 +1158,7 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 		fw.seekp(3*sizeof(int16_t) + sizeof(uint8_t),std::ios::cur);
 		
 		// pixel data
-		auto &pixels = frame->pixels;
+		auto pixels = frame->pixels;
 		auto x_buf_size = frame->x_size;
 		auto y_buf_size = frame->y_size;
 
@@ -1176,7 +1177,7 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 		// vertical offset of first line
 		int16_t y_ofs = first_pix/x_buf_size;
 
-		// vertical offset of first line
+		// vertical offset of last line
 		int16_t y_last = last_pix/x_buf_size;
 
 		// minimum x-offset for all lines
@@ -1189,7 +1190,7 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 		{
 			std::streampos fpos_pix_count; 			
 			bool gap = true;
-			int ofs = 0;
+			int ofs = x_offset;
 			int len = 0;
 			for(int x = 0; x < x_buf_size; x++)
 			{
@@ -1210,6 +1211,8 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 						// end of gap
 
 						// put chunk offset
+						if(ofs < 0 || ofs > 255)
+							return(1);
 						fw.write((uint8_t)ofs);
 						ofs = 0;						
 
@@ -1239,7 +1242,7 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 						gap = true;
 					}
 
-					if(!pix || x == x_buf_size-1)
+					if(!pix || x >= x_buf_size-1)
 					{
 						// end of chunk
 
@@ -1261,8 +1264,8 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 		// put first line offset
 		fpos_next = fw.tellp();
 		fw.seekp(fpos_frame_head);
-		fw.write((int16_t)y_ofs);
-		fw.write((uint16_t)x_ofs);
+		fw.write((int16_t)(y_ofs + y_offset));
+		fw.write((uint16_t)(x_ofs + x_offset));
 		fw.write((uint16_t)(x_max - x_ofs + 1));
 		fw.write((uint8_t)(y_last - y_ofs + 1));
 		fw.seekp(fpos_next);
@@ -1276,12 +1279,16 @@ int AnimPNM::Encode(std::filesystem::path path,std::vector<std::unique_ptr<Spell
 #endif
 
 // decode animation file from buffer
-int AnimPNM::Decode(uint8_t* data, std::string name)
+int AnimPNM::Decode(uint8_t* data,uint8_t* data_end, std::string name)
 {
 	// get frames count
+	if(data >= data_end)
+		return(1);
 	int count = *data++;
 
 	// list of frame offsets
+	if(data + count * sizeof(uint32_t) >= data_end)
+		return(1);
 	uint32_t* list = (uint32_t*)data;
 
 	// frames limits
@@ -1297,12 +1304,18 @@ int AnimPNM::Decode(uint8_t* data, std::string name)
 		uint8_t* pnm = &data[*list++];
 
 		// vertical offset
+		if(pnm + sizeof(int16_t) > data_end)
+			return(1);
 		int y_ofs = *(int16_t*)pnm; pnm += 2;
 
 		// minimum left-most offset of all lines
+		if(pnm + sizeof(uint16_t) > data_end)
+			return(1);
 		int x_ofs = *(uint16_t*)pnm; pnm += 2;
 
 		// maximum line len
+		if(pnm + sizeof(uint16_t) > data_end)
+			return(1);
 		int x_size = *(uint16_t*)pnm; pnm += 2;
 
 		// lines count
@@ -1310,11 +1323,11 @@ int AnimPNM::Decode(uint8_t* data, std::string name)
 
 		// maximum estimate of image data size
 		// ###todo: add checking, not safe!
-		int max_data = y_size * (2*sizeof(int) + x_size);
+		int max_data = std::max<int>(y_size,256) * (2*sizeof(int) + std::max<int>(x_size,256));
 
 		// make local image buffer
-		uint8_t* buf = new uint8_t[max_data];
-		uint8_t* pic = buf;
+		std::vector<uint8_t> buf(max_data);
+		uint8_t* pic = buf.data();
 
 		// for each line:
 		for (int y = 0; y < y_size; y++)
@@ -1325,31 +1338,47 @@ int AnimPNM::Decode(uint8_t* data, std::string name)
 			std::memset((void*)line, 0, sizeof(line));
 
 			// this line x-offset in result image
+			if(pnm + sizeof(uint8_t) > data_end)
+				return(1);
 			int line_offset = *pnm;
 
 			// running chunk offset
 			int chunk_ofs = 0;
 
 			// scan line (it consist of any count of isolated chunks of pixels):
-			while (*pnm != 0xFF)
+			while(true)
 			{
 				// repeat while not end of scan line
+				if(pnm + sizeof(uint8_t) > data_end)
+					return(1);
+				if(*pnm == 0xFF)
+					break;
 
 				// chunk offset
+				if(pnm + sizeof(uint8_t) > data_end)
+					return(1);
 				int cof = (int)*pnm++;
 
 				// chunk len
+				if(pnm + sizeof(uint8_t) > data_end)
+					return(1);
 				int col = (int)*pnm++;
 
 				// update running chunk offset
 				chunk_ofs += cof;
 
 				// copy chunk to scanline
+				if(pnm + col > data_end)
+					return(1);
+				if(chunk_ofs + col > sizeof(line))
+					return(1);
 				std::memcpy((void*)(line + chunk_ofs), (void*)pnm, col);
 				pnm += col;
 				chunk_ofs += col;
 			}
 			// skip end of line mark
+			if(pnm + sizeof(uint8_t) > data_end)
+				return(1);
 			pnm++;
 
 			// store line data
@@ -1390,10 +1419,9 @@ int AnimPNM::Decode(uint8_t* data, std::string name)
 
 		// make sprite object for this frame
 		Sprite *spr = new Sprite();
-		// copy frame pixel data		
-		//spr->data = new uint8_t[pic - buf];
-		spr->data.resize(pic - buf);
-		std::memcpy((void*)spr->data.data(), (void*)buf, pic - buf);
+		// store frame pixel data
+		buf.resize(pic - buf.data());
+		spr->data = buf;
 		
 		// store name
 		spr->name = name;
@@ -1409,9 +1437,6 @@ int AnimPNM::Decode(uint8_t* data, std::string name)
 		// store frame to list
 		frames.push_back(spr);
 		
-		// loose local frame buffer
-		delete[] buf;
-
 	}
 
 	// store global PNM parameters
@@ -2137,9 +2162,8 @@ int Terrain::Load(FSarchive *terrain_fs, SpellPalette *map_pal,SpellGraphics* gr
 			pnm->index = pnms.size();
 			pnms.push_back(pnm);
 				
-
 			// try decode animation data
-			if (pnm->Decode(data, name))
+			if (pnm->Decode(data, data + size, name))
 			{
 				return(1);
 			}

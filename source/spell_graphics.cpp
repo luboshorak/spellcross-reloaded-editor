@@ -11,7 +11,7 @@
 
 #include "spell_graphics.h"
 #include "spell_palette.h"
-#include "spellcross.h"
+//#include "spellcross.h"
 #include "sprites.h"
 #include "LZ_spell.h"
 #include "other.h"
@@ -431,7 +431,7 @@ int SpellGraphicItem::Render(uint8_t* buf,uint8_t* buf_end,int buf_x_size,int x_
 			if(y_buffer)
 				y_buf += -x_pos;
 		}
-		x_sz = min(buf_x_size - max(x_pos,0), x_sz);
+		x_sz = std::min<int>(buf_x_size - std::max<int>(x_pos,0), x_sz);
 		
 		if(in_black)
 		{
@@ -616,6 +616,20 @@ wxBitmap *SpellGraphicItem::Render(int surf_x, int surf_y, bool transparent, boo
 	return(bmp);
 }
 
+// find first non empty pixel
+int SpellGraphicItem::GetFirstPixel(int &x, int &y)
+{
+	x = 0;
+	y = 0;
+	auto pid = std::ranges::find_if(pixels,[](const uint8_t pix){return(pix != 0);});
+	if(pid == pixels.end())
+		return(1);
+	int pofs = pid - pixels.begin();
+	y = pofs / x_size;
+	x = pofs % x_size;
+	return(0);
+}
+
 // clear resource
 void SpellGraphicItem::Clear()
 {
@@ -634,7 +648,8 @@ void SpellGraphicItem::Clear()
 int SpellGraphicItem::Encode(wxBitmap& bmp,std::vector<ImgQuantize::Pixel> &buffer,bool preproc_only,std::string name,
 	SpellPalette* target_pal,double gamma,double chroma,double hue,
 	int x_res_size,int y_res_size,wxImageResizeQuality resampling_mode, 
-	int dither_dist,int alpha_threshold,int* shadow_color,uint8_t shadow_index)
+	int dither_dist,int alpha_threshold,int* shadow_color,uint8_t shadow_index,
+	bool hud_pixel, int hud_pixel_x, int hud_pixel_y, int hud_pixel_color)
 {
 	is_transparent = bmp.HasAlpha();
 
@@ -800,6 +815,24 @@ int SpellGraphicItem::Encode(wxBitmap& bmp,std::vector<ImgQuantize::Pixel> &buff
 		pixels.push_back(id);
 	}
 
+	// add fake HUD pixel?
+	//   note: this is used to shift ingame unit HUD up
+	if(hud_pixel)
+	{
+		//int hud_pixel_x, int hud_pixel_y, int hud_pixel_color
+		int x_pix_ofs, y_pix_ofs;
+		GetFirstPixel(x_pix_ofs, y_pix_ofs);
+		if(hud_pixel_x < 0)
+			hud_pixel_x = x_size/2;
+		if(y_pix_ofs > hud_pixel_y && hud_pixel_y < y_size && hud_pixel_x >= 0 && hud_pixel_x < x_size)
+		{
+			if(hud_pixel_x < 0)
+				hud_pixel_x = x_size/2;
+			//for(int x = -5; x <= 5; x++)
+			pixels[hud_pixel_x + hud_pixel_y*x_size] = hud_pixel_color;
+		}
+	}
+
 	return(0);
 }
 
@@ -888,9 +921,7 @@ int SpellGraphics::AddPNM(uint8_t* data,int dlen,const char* name)
 	// insert new PNM object
 	AnimPNM *pnm = new AnimPNM();
 	m_pnms.push_back(pnm);
-	char temp_name[13];
-	strcpy_noext(temp_name, name);
-	return(m_pnms.back()->Decode(data,temp_name));
+	return(m_pnms.back()->Decode(data,data+dlen,std::filesystem::path(name).stem().string()));
 }
 
 // obtain PNM file from loaded list by name
@@ -928,9 +959,9 @@ std::string SpellGraphicItem::GetColorRangeString()
 	for(auto &pix: pixels)
 	{
 		if(pix)
-			pix_min = min(pix_min,pix);
+			pix_min = std::min<int>(pix_min,pix);
 		if(pix)
-			pix_max = max(pix_max,pix);
+			pix_max = std::max<int>(pix_max,pix);
 	}
 	
 	std::string str = "";

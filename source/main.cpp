@@ -515,6 +515,7 @@ MainFrame::MainFrame(SpellConfig* config, SpellMap *&map, SpellData *&spelldata,
     menuTools->Append(wxID_ANY,"","",wxITEM_SEPARATOR);
     menuTools->Append(ID_ViewObjects,"Objects editor","",wxITEM_NORMAL);
     menuTools->Append(ID_EditTileFlags,"Edit tile flags\tCtrl+F","",wxITEM_NORMAL);
+    menuTools->Append(ID_CheckOverlapUnits,"Check misplaced units\tAlt+O","",wxITEM_NORMAL);
     menuTools->Append(wxID_ANY,"","",wxITEM_SEPARATOR);
     menuTools->Append(ID_ViewMiniMap,"View mini-map","",wxITEM_NORMAL);
     menuTools->Append(ID_ViewVoxZ,"View Z-map","",wxITEM_NORMAL);
@@ -728,6 +729,8 @@ MainFrame::MainFrame(SpellConfig* config, SpellMap *&map, SpellData *&spelldata,
     Bind(wxEVT_MENU,&MainFrame::OnBatchMapsLoadSave,this,ID_BatchMapsLoadSave);
     Bind(wxEVT_MENU,&MainFrame::OnUnitsEditor,this,ID_UnitsEditor);
     Bind(wxEVT_MENU,&MainFrame::OnExtractFS,this,ID_ExtractFS);
+    Bind(wxEVT_MENU,&MainFrame::OnCheckOverlapUnits,this,ID_CheckOverlapUnits);
+
 
     
 
@@ -838,8 +841,10 @@ void MainFrame::OnConfig(wxCommandEvent& event)
         
     // try reload spellcross data
     if(LoadSpellData(this, *m_spell_config,spell_data))
-        Close();     
-
+    {
+        Close();
+        return;
+    }
     // reset volumes
     spell_data->sounds->channels->SetVolume(snd_vol);
     spell_data->midi->SetVolume(mus_vol);
@@ -959,25 +964,28 @@ void MainFrame::UpdateMapStatus(SpellMap* map)
 }
 
 
-
+// on close (this form and all child forms)
 void MainFrame::OnClose(wxCloseEvent& ev)
 {
-    if(ev.GetId() == ID_GAMMA_WIN)
+    if(ev.GetId() == ID_GAMMA_WIN && form_gamma)
     {
         form_gamma->Destroy();
+        form_gamma = NULL;
     }
-    else if (ev.GetId() == ID_OBJECTS_WIN)
+    else if (ev.GetId() == ID_OBJECTS_WIN && form_objects)
     {
         form_objects->Destroy();
+		form_objects = NULL;
         LoadToolsetRibbon();
     }
-    else if (ev.GetId() == ID_SPRITES_WIN)
+    else if (ev.GetId() == ID_SPRITES_WIN && form_sprites)
     {
         // on close sprite editor
         Terrain *terr = form_sprites->GetSelectedTerrain();
         Sprite *spr = form_sprites->GetSelectedSprite();        
         bool was_edit = form_sprites->wasSet();
         form_sprites->Destroy();
+		form_sprites = NULL;
         LoadToolsetRibbon();
 
         if(spell_map && spell_map->IsLoaded() && spell_map->terrain == terr && spr)
@@ -995,7 +1003,7 @@ void MainFrame::OnClose(wxCloseEvent& ev)
             }
         }
     }
-    else if(ev.GetId() == ID_ANM_WIN)
+    else if(ev.GetId() == ID_ANM_WIN && form_anms)
     {
         // on close ANM viewer
         Terrain* terr = form_anms->GetSelectedTerrain();
@@ -1005,6 +1013,7 @@ void MainFrame::OnClose(wxCloseEvent& ev)
         bool was_pnm =  form_anms->wasPNM();
         auto [x_ofs,y_ofs] = form_anms->GetPNMoffset();
         form_anms->Destroy();
+		form_anms = NULL;
 
         if(spell_map && spell_map->IsLoaded() && spell_map->terrain == terr)
         {
@@ -1047,13 +1056,14 @@ void MainFrame::OnClose(wxCloseEvent& ev)
 
         }
     }
-    else if(ev.GetId() == ID_SOUNDS_WIN)
+    else if(ev.GetId() == ID_SOUNDS_WIN && form_sounds)
     {
         // on close sounds viewer        
         SpellSample *snd = form_sounds->GetSelectedSound();
         auto snd_type = form_sounds->GetMapSoundType();
         auto was_edit = form_sounds->WasSoundSet();
         form_sounds->Destroy();
+		form_sounds = NULL;
 
         if(spell_map && spell_map->IsLoaded() && snd)
         {
@@ -1081,32 +1091,37 @@ void MainFrame::OnClose(wxCloseEvent& ev)
             }
         }                
     }
-    else if(ev.GetId() == ID_PAL_WIN)
+    else if(ev.GetId() == ID_PAL_WIN && form_pal)
     {
         form_pal->Destroy();
+        form_pal = NULL;
     }
-    else if(ev.GetId() == ID_GRES_WIN)
+    else if(ev.GetId() == ID_GRES_WIN && form_gres)
     {
         form_gres->Destroy();
+        form_gres = NULL;
     }
-    else if(ev.GetId() == ID_GRES_ENCODE_WIN)
+    else if(ev.GetId() == ID_GRES_ENCODE_WIN && form_gres_encoder)
     {
         form_gres_encoder->Destroy();
+        form_gres_encoder = NULL;
     }
-    else if(ev.GetId() == ID_TEXT_EDIT_WIN)
+    else if(ev.GetId() == ID_TEXT_EDIT_WIN && form_text_edit)
     {
         form_text_edit->Destroy();
+        form_text_edit = NULL;
     }
-    else if(ev.GetId() == ID_TEXT_EDIT_RAW_WIN)
+    else if(ev.GetId() == ID_TEXT_EDIT_RAW_WIN && form_text_edit_raw)
     {
         form_text_edit_raw->Destroy();
+		form_text_edit_raw = NULL;
     }
-    else if(ev.GetId() == ID_MINIMAP_WIN)
+    else if(ev.GetId() == ID_MINIMAP_WIN && form_minimap)
     {
         delete form_minimap;
         form_minimap = NULL;
     }
-    else if(ev.GetId() == ID_UNITS_WIN)
+    else if(ev.GetId() == ID_UNITS_WIN && form_units)
     {
         // unit editor closed
         auto new_unit = form_units->DoAddUnit();
@@ -1122,6 +1137,7 @@ void MainFrame::OnClose(wxCloseEvent& ev)
                 new_unit->coor = pos;
             else
                 new_unit->coor = MapXY(0,0);
+            new_unit->coor_orig = new_unit->coor;
             if(new_unit->is_event)
             {
                 // event unit - place to MissionStart
@@ -1146,24 +1162,28 @@ void MainFrame::OnClose(wxCloseEvent& ev)
             canvas->Refresh();
         }        
         form_units->Destroy();
+		form_units = NULL;
     }
-    else if(ev.GetId() == ID_EVENT_WIN)
+    else if(ev.GetId() == ID_EVENT_WIN && form_events)
     {
         // event editor closed        
         spell_map->SortUnits();
         HistoryPush(); // ###todo: this should be done only if something changed?
         canvas->Refresh();
         form_events->Destroy();
+        form_events = NULL;
     }
-    else if(ev.GetId() == ID_VIDEO_WIN)
+    else if(ev.GetId() == ID_VIDEO_WIN && form_videos)
     {
         // video viwer closed        
         form_videos->Destroy();
+        form_videos = NULL;
     }
-    else if(ev.GetId() == ID_MIDI_WIN)
+    else if(ev.GetId() == ID_MIDI_WIN && form_midi)
     {
         // midi player closed        
         form_midi->Destroy();
+        form_midi = NULL;
     }
     else if(ev.GetId() == ID_UNIT_MODE_WIN)
     {
@@ -1208,13 +1228,13 @@ void MainFrame::OnClose(wxCloseEvent& ev)
         // tree randomizer done
         m_tree_rand.Clear();
 
-        delete form_tree_rand;
+        form_tree_rand->Destroy();
         form_tree_rand = NULL;
     }
     else if(ev.GetId() == ID_UNITS_EDIT_WIN && form_units_edit)
     {
         // tree randomizer done        
-        delete form_units_edit;
+        form_units_edit->Destroy();
         form_units_edit = NULL;
     }
     else
@@ -1824,6 +1844,10 @@ void MainFrame::OnOpenMap(wxCommandEvent& event)
         wxMessageBox(string_format("Loading Spellcross map file failed with error:\n%s",spell_map->GetLastError().c_str()),"Error",wxICON_ERROR);
     else if(!spell_map->hide_map_load_warnings && !spell_map->GetLastError().empty())
         wxMessageBox(string_format("Loading Spellcross map file ended with warning(s):\n%s",spell_map->GetLastError().c_str()),"Warning",wxICON_WARNING);
+
+	// check for overlapping units
+    if(spell_map->IsLoaded())
+        OnCheckOverlapUnits(event);
     
     // reset layers visibility
     //spell_map->SetGamma(1.30);
@@ -1941,59 +1965,64 @@ void MainFrame::OnSetGamma(wxCommandEvent& event)
 
 // open sprite viewer
 void MainFrame::OnViewSprites(wxCommandEvent& event)
-{    
-    if(!FindWindowById(ID_SPRITES_WIN))
+{
+    if (FindWindowById(ID_SPRITES_WIN))
+        return;
+
+    Sprite* sprite = nullptr;
+    if (spell_map && spell_map->IsLoaded())
     {
-        form_sprites = new FormSprite(this, spell_data, ID_SPRITES_WIN);
-        if(spell_map)
+        if (spell_map->isCopyBufferFull() && !spell_map->copy_buf.tiles.empty())
+            sprite = spell_map->copy_buf.tiles.front().L1;
+        else
         {
-            Sprite *spr = NULL;
-            if(spell_map->isCopyBufferFull() && !spell_map->copy_buf.tiles.empty())
-            {
-                // preset copy buffer sprite?
-                spr = spell_map->copy_buf.tiles.front().L1;
-            }
-            else
-            {
-				// preset cursor sprite?
-				auto pos = spell_map->GetSelection();
-                if(pos.isOK())
-				    spr = spell_map->tiles[pos].L1;
-            }
-            form_sprites->SetSprite(spell_map->terrain,spr);
+            auto pos = spell_map->GetSelection();
+            if (pos.isOK())
+                sprite = spell_map->tiles[pos].L1;
         }
-        form_sprites->Show();
+        OnClearBuf(event);
     }
+
+    form_sprites = new FormSprite(this, spell_data, ID_SPRITES_WIN);
+    if (spell_map && spell_map->IsLoaded())
+        form_sprites->SetSprite(spell_map->terrain, sprite, false);
+    form_sprites->Show();
 }
 
 // open ANM viewer
 void MainFrame::OnViewAnms(wxCommandEvent& event)
 {
-    if(!FindWindowById(ID_ANM_WIN))
-    {
-        form_anms = new FormANM(this,spell_data,false,ID_ANM_WIN);
-        form_anms->Show();
-    }
+    if(FindWindowById(ID_ANM_WIN))
+        return;
+
+    OnClearBuf(event);
+
+    form_anms = new FormANM(this,spell_data,false,ID_ANM_WIN);
+    form_anms->Show();
 }
 
 // open PNM viewer
 void MainFrame::OnViewPnms(wxCommandEvent& event)
 {
-    if(!FindWindowById(ID_ANM_WIN))
-    {
-        form_anms = new FormANM(this,spell_data,true,ID_ANM_WIN);
-        form_anms->Show();
-    }
+    if(FindWindowById(ID_ANM_WIN))
+        return;
+
+    OnClearBuf(event);
+
+    form_anms = new FormANM(this,spell_data,true,ID_ANM_WIN);
+    form_anms->Show();
 }
 
 // open sounds viewer
 void MainFrame::OnViewSounds(wxCommandEvent& event)
 {
-    if(!FindWindowById(ID_SOUNDS_WIN))
-    {
-        form_sounds = new FormSound(this,spell_data,ID_SOUNDS_WIN);
-        form_sounds->Show();
-    }
+    if(FindWindowById(ID_SOUNDS_WIN))
+        return;
+
+    OnClearBuf(event);
+
+    form_sounds = new FormSound(this,spell_data,ID_SOUNDS_WIN);
+    form_sounds->Show();
 }
 
 // update tiles context from map selection
@@ -2128,12 +2157,69 @@ void MainFrame::OnTextEditRaw(wxCommandEvent& event)
 // open units viewer/editor
 void MainFrame::OnEditUnit(wxCommandEvent& event)
 {
-    if(!FindWindowById(ID_UNITS_WIN))
+    if(FindWindowById(ID_UNITS_WIN))
+        return;
+
+	int count = 0;
+    if(spell_map)
+        count = spell_map->GetUnitsCount(true);
+    if(!count && spell_map->IsLoaded())
     {
-        form_units = new FormUnits(this,ID_UNITS_WIN);
-        form_units->SetSpellData(spell_data);
-        form_units->SetMapUnit(spell_map->GetSelectedUnit());
-        form_units->Show();
+        OnAddUnit(event);
+        return;
+    }
+
+    form_units = new FormUnits(this,ID_UNITS_WIN);
+    form_units->SetSpellData(spell_data);
+    form_units->SetMapUnit(spell_map->GetSelectedUnit());
+    form_units->Show();
+}
+
+// add new unit
+void MainFrame::OnAddUnit(wxCommandEvent& event)
+{
+    if(!spell_map->IsLoaded())
+        return;
+    if(FindWindowById(ID_UNITS_WIN))
+        return;
+
+	OnClearBuf(event);
+
+    // loose unit in placement?
+    auto* unit = spell_map->GetSelectedUnit();
+    if(unit && unit->in_placement && unit->not_placed_yet)
+    {
+        spell_map->RemoveUnit(unit,true);
+        spell_map->SelectUnit(NULL);
+        UpdateMapStatus();
+    }
+
+    form_units = new FormUnits(this,ID_UNITS_WIN);
+    form_units->SetSpellData(spell_data);
+    form_units->SetMapUnit(NULL, spell_map, &m_spell_unit_template);
+    form_units->Show();
+}
+
+// check overlapping units in map
+void MainFrame::OnCheckOverlapUnits(wxCommandEvent& event)
+{
+    if(!spell_map->IsLoaded())
+        return;
+
+    std::string report;
+    std::vector<MapUnit*> units_list;
+    if(spell_map->CheckOverlapUnits(report, units_list))
+    {
+        wxMessageBox(wxString(report), _("Misplaced Units Found"), wxOK | wxICON_INFORMATION);
+
+		// pick first unit in list
+		if(!units_list.empty())
+            spell_map->SelectUnit(units_list.front(),true);
+    }
+    else if(event.GetId() == ID_CheckOverlapUnits)
+    {
+		// only if explicitly requested by user
+        wxMessageBox(_("No misplaced units found."), _("Check units Misplacement"), wxOK | wxICON_INFORMATION);
     }
 }
 
@@ -2358,14 +2444,14 @@ void MainFrame::OnExportAllMapsRender(wxCommandEvent& event)
     for(int fid = 0; fid < maps_list.Count(); fid++)
     {        
         auto map_path = maps_list[fid];        
-        SetStatusTextLast(string_format("Exporting map %d of %d: \"%ls\"...",fid+1,maps_list.Count(),map_path.ToStdWstring().c_str()));
+        SetStatusTextLast(string_format("Exporting map %d of %d: \"%s\"...",fid+1,maps_list.Count(),map_path.ToStdWstring()));
 
         // try load map
         SpellMap map;
         map.hide_map_load_warnings = true;
         if(map.Load(std::filesystem::path(map_path.ToStdWstring()),spell_data))
         {
-            wxMessageDialog dlg(this,string_format("Loading map file \"%ls\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring().c_str(), map.GetLastError().c_str()), "Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
+            wxMessageDialog dlg(this,string_format("Loading map file \"%s\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring(), map.GetLastError()), "Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
             if(dlg.ShowModal() != wxID_YES)
                 break;
             continue;
@@ -2406,7 +2492,7 @@ void MainFrame::OnBatchMapsLoadSave(wxCommandEvent& event)
     auto src_dir = std::filesystem::path(spell_map->GetTopPath()).parent_path().wstring();
 
     // get source maps
-    wxFileDialog openMapsDialogue(this, "Select map files to render (multiple files allowed)", src_dir, "M*.DTA", "Map DTA files (*.DTA)|*.DTA", wxFD_OPEN|wxFD_MULTIPLE|wxFD_FILE_MUST_EXIST);
+    wxFileDialog openMapsDialogue(this, "Select map files to process (multiple files allowed)", src_dir, "M*.DTA", "Map DTA files (*.DTA)|*.DTA", wxFD_OPEN|wxFD_MULTIPLE|wxFD_FILE_MUST_EXIST);
     if(openMapsDialogue.ShowModal() == wxID_CANCEL)
         return;
     wxArrayString maps_list;
@@ -2416,14 +2502,14 @@ void MainFrame::OnBatchMapsLoadSave(wxCommandEvent& event)
     for(int fid = 0; fid < maps_list.Count(); fid++)
     {        
         auto map_path = maps_list[fid];        
-        SetStatusTextLast(string_format("Processing map %d of %d: \"%ls\"...",fid+1,maps_list.Count(),map_path.ToStdWstring().c_str()));
+        SetStatusTextLast(string_format("Processing map %d of %d: \"%s\"...",fid+1,maps_list.Count(),map_path.ToStdWstring()));
 
         // try load map
         SpellMap map;
         map.hide_map_load_warnings = true;
         if(map.Load(std::filesystem::path(map_path.ToStdWstring()),spell_data))
         {
-            wxMessageDialog dlg(this,string_format("Loading map file \"%ls\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring().c_str(), map.GetLastError().c_str()), "Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
+            wxMessageDialog dlg(this,string_format("Loading map file \"%s\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring(), map.GetLastError()), "Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
             if(dlg.ShowModal() != wxID_YES)
                 break;
             continue;
@@ -2432,7 +2518,7 @@ void MainFrame::OnBatchMapsLoadSave(wxCommandEvent& event)
         // try save to same place
         if(map.SaveDTA(map_path.ToStdWstring()))
         {
-            wxMessageDialog dlg(this,string_format("Saving map file \"%ls\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring().c_str(),map.GetLastError().c_str()),"Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
+            wxMessageDialog dlg(this,string_format("Saving map file \"%s\" failed! Error message:\n%s\n\nContinue?",map_path.ToStdWstring(),map.GetLastError()),"Export map render error",wxYES_NO|wxYES_DEFAULT|wxICON_ERROR);
             if(dlg.ShowModal() != wxID_YES)
                 break;
             continue;
@@ -2625,6 +2711,8 @@ bool MainFrame::OpenCustomUnitPlacement(int unit_id)
     auto* existing = dynamic_cast<FormUnits*>(FindWindowById(ID_UNITS_WIN));
     if(existing)
     {
+        wxCommandEvent event;
+        OnClearBuf(event);
         existing->SetSpellData(spell_data);
         existing->SetMapUnit(NULL, spell_map, &m_spell_unit_template);
         existing->SelectUnitType(unit_id);
@@ -2639,29 +2727,6 @@ bool MainFrame::OpenCustomUnitPlacement(int unit_id)
         return false;
     created->SelectUnitType(unit_id);
     return true;
-}
-
-// add new unit
-void MainFrame::OnAddUnit(wxCommandEvent& event)
-{
-    if(!spell_map->IsLoaded())
-        return;
-    if(FindWindowById(ID_UNITS_WIN))
-        return;
-
-    // loose unit in placement?
-    auto* unit = spell_map->GetSelectedUnit();
-    if(unit && unit->in_placement && unit->not_placed_yet)
-    {
-        spell_map->RemoveUnit(unit,true);
-        spell_map->SelectUnit(NULL);
-        UpdateMapStatus();
-    }
-
-    form_units = new FormUnits(this,ID_UNITS_WIN);
-    form_units->SetSpellData(spell_data);
-    form_units->SetMapUnit(NULL, spell_map, &m_spell_unit_template);
-    form_units->Show();    
 }
 
 // change selected unit randomizer mode
@@ -2812,10 +2877,19 @@ void MainFrame::OnCanvasPopupSelect(wxCommandEvent& event)
         HistoryPush();
         ViewLayerEvents(true);
     }
-    else if(menu_id == ID_POP_REM_SEEUNIT || menu_id == ID_POP_REM_DESTROY_UNIT || menu_id == ID_POP_REM_SAVE_UNIT || menu_id == ID_POP_REM_TRANSPORT_UNIT)
+    else if(menu_id == ID_POP_REM_SEEUNIT
+        || menu_id == ID_POP_REM_DESTROY_UNIT
+        || menu_id == ID_POP_REM_SAVE_UNIT
+        || menu_id == ID_POP_REM_TRANSPORT_UNIT
+        || menu_id == ID_POP_REM_ON_KILL)
     {
         // try remove xxxUnit() events
-        std::map<int,SpellMapEventRec::EvtTypes> types = {{ID_POP_REM_SEEUNIT,SpellMapEventRec::EvtTypes::EVT_SEE_UNIT},{ID_POP_REM_DESTROY_UNIT,SpellMapEventRec::EvtTypes::EVT_DESTROY_UNIT},{ID_POP_REM_SAVE_UNIT,SpellMapEventRec::EvtTypes::EVT_SAVE_UNIT},{ID_POP_REM_TRANSPORT_UNIT,SpellMapEventRec::EvtTypes::EVT_TRANSPORT_UNIT}};
+        std::map<int,SpellMapEventRec::EvtTypes> types = {
+            {ID_POP_REM_SEEUNIT,SpellMapEventRec::EvtTypes::EVT_SEE_UNIT},
+            {ID_POP_REM_DESTROY_UNIT,SpellMapEventRec::EvtTypes::EVT_DESTROY_UNIT},
+            {ID_POP_REM_SAVE_UNIT,SpellMapEventRec::EvtTypes::EVT_SAVE_UNIT},
+            {ID_POP_REM_TRANSPORT_UNIT,SpellMapEventRec::EvtTypes::EVT_TRANSPORT_UNIT},
+            {ID_POP_REM_ON_KILL,SpellMapEventRec::EvtTypes::EVT_ON_KILL}};
         auto evt = cur_unit->GetTrigEvent(types.at(menu_id));
         spell_map->events->EraseEvent(evt);
         HistoryPush();
@@ -2862,6 +2936,41 @@ void MainFrame::OnCanvasPopupSelect(wxCommandEvent& event)
     {
         // try remove Turn event
         auto evt = spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_TURN,&spell_pos);
+        spell_map->events->EraseEvent(evt);
+        HistoryPush();
+    }
+    else if(menu_id == ID_POP_ADD_ENEMIES_REMAINING)
+    {
+        // try create EnemiesRemaining event
+        spell_map->events->AddEnemiesRemainingEvent(spell_pos,1);
+        HistoryPush();
+        ViewLayerEvents(true);
+    }
+    else if(menu_id == ID_POP_REM_ENEMIES_REMAINING)
+    {
+        // try remove EnemiesRemaining event
+        auto evt = spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_ENEMIES_REMAINING,&spell_pos);
+        spell_map->events->EraseEvent(evt);
+        HistoryPush();
+    }
+    else if(menu_id == ID_POP_ADD_ON_KILL)
+    {
+        // try create OnKill event
+        spell_map->events->AddOnKillEvent(cur_unit);
+        HistoryPush();
+        ViewLayerEvents(true);
+    }
+    else if(menu_id == ID_POP_ADD_DESTROY_OBJECT)
+    {
+        // try create OnKill event
+        spell_map->events->AddDestroyObjectObjective(spell_pos);
+        HistoryPush();
+        ViewLayerEvents(true);
+    }
+    else if(menu_id == ID_POP_REM_DESTROY_OBJECT)
+    {
+        // try remove DestroyObject event
+        auto evt = spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_DESTROY_OBJ,&spell_pos);
         spell_map->events->EraseEvent(evt);
         HistoryPush();
     }
@@ -3071,6 +3180,13 @@ void MainFrame::OnCanvasRMouse(wxMouseEvent& event)
             auto cur_pos = spell_map->GetSelection();
             spell_pos = cur_pos;
 
+			bool is_destructible = false;
+            if(cur_pos.isOK())
+            {
+				auto tile = spell_map->GetTile(&cur_pos);
+                is_destructible = tile->L2 && tile->L2->destructible;
+            }
+
             int wUnits = GetMenuBar()->FindItem(ID_ViewUnt)->IsChecked(); // ###todo: optimize?
             int wEvents = GetMenuBar()->FindItem(ID_ViewEvents)->IsChecked(); // ###todo: optimize?
             int wSounds = GetMenuBar()->FindItem(ID_ViewSounds)->IsChecked(); // ###todo: optimize?
@@ -3164,6 +3280,30 @@ void MainFrame::OnCanvasRMouse(wxMouseEvent& event)
             if(wEvents && spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_TURN,&cur_pos))
             {
                 menu.Append(ID_POP_REM_TURN,"Remove Turn event");
+            }
+            if(cur_unit && !cur_unit->GetTrigEvent(SpellMapEventRec::EvtTypes::EVT_ON_KILL))
+            {
+                menu.Append(ID_POP_ADD_ON_KILL,"Create OnKill event");
+            }
+            if(wEvents && cur_unit && cur_unit->GetTrigEvent(SpellMapEventRec::EvtTypes::EVT_ON_KILL))
+            {
+                menu.Append(ID_POP_REM_ON_KILL,"Remove OnKill event");
+            }
+            if(!spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_ENEMIES_REMAINING,&cur_pos))
+            {
+                menu.Append(ID_POP_ADD_ENEMIES_REMAINING,"Create EnemiesRemaining event");
+            }
+            if(wEvents && spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_ENEMIES_REMAINING,&cur_pos))
+            {
+                menu.Append(ID_POP_REM_ENEMIES_REMAINING,"Remove EnemiesRemaining event");
+            }
+            if(!spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_DESTROY_OBJ,&cur_pos) && is_destructible)
+            {
+                menu.Append(ID_POP_ADD_DESTROY_OBJECT,"Create DestroyObject event");
+            }
+            if(wEvents && spell_map->events->CheckEvent(SpellMapEventRec::EvtTypes::EVT_DESTROY_OBJ,&cur_pos))
+            {
+                menu.Append(ID_POP_REM_DESTROY_OBJECT,"Remove DestroyObject event");
             }
             if(wEvents && cur_unit && sel_evt)
             {
@@ -3304,13 +3444,33 @@ void MainFrame::OnClearBuf(wxCommandEvent& event)
     wxRibbonBarEvent rev;
     OnToolPageClick(rev);
 
+	// cancel unit in placement or revert movement of existing unit in placement
     auto* unit = spell_map->GetSelectedUnit();
-    if(unit && unit->in_placement && unit->not_placed_yet)
+    if(unit && unit->in_placement)
     {
-        // cancel unit in placement        
-        spell_map->RemoveUnit(unit, true);
+        if(unit->not_placed_yet)
+        {
+            // cancel new unit in placement
+            spell_map->RemoveUnit(unit, true);
+        }
+        else
+        {
+			// revert movement of existing unit in placement
+            unit->coor = unit->coor_orig;
+			unit->in_placement = false;
+            unit->was_moved = true;
+        }
     }
 
+	// cancel event in placement
+    auto *sel_evt = spell_map->GetSelectEvent();
+    if(sel_evt && sel_evt->in_placement)
+    {
+        sel_evt->position = sel_evt->position_orig; // revert to original position
+        sel_evt->in_placement = false;
+    }
+
+	// cancel sound in placement
     auto sel_snd = spell_map->SoundSelected();
     if(sel_snd && sel_snd->in_placement && sel_snd->not_placed_yet)
     {
@@ -3536,18 +3696,23 @@ void MainFrame::OnCanvasLMouseDown(wxMouseEvent& event)
             {
 				auto ctrl_down = event.ControlDown();
 
-                if(!ctrl_down && cur_unit && (cur_unit == sel_unit || cur_unit->in_placement))
+                if(!ctrl_down && sel_unit && (sel_unit->in_placement || sel_unit->coor == select_pos))
                 {
                     // move/place unit
+					bool is_dup = spell_map->CheckOverlapUnit(sel_unit) != NULL;
+
+                    if(!sel_unit->in_placement)
+						sel_unit->coor_orig = sel_unit->coor; // store orig position for canceling move
+
                     bool was_new_unit = false;
-                    if(spell_map->TileIsVisible())
+                    if(spell_map->TileIsAIrange() && !is_dup)
                         was_new_unit = sel_unit->not_placed_yet;
 
                     if(sel_evt)
                         sel_evt->in_placement = false;
-                    if(sel_unit->in_placement && spell_map->TileIsVisible())
+                    if(sel_unit->in_placement && spell_map->TileIsAIrange() && !is_dup)
                         sel_unit->not_placed_yet = false;
-                    if(spell_map->TileIsVisible())
+                    if(!sel_unit->in_placement || (spell_map->TileIsAIrange() && (!is_dup || (is_dup && !sel_unit->in_placement))))
                         sel_unit->in_placement = !sel_unit->in_placement;
 
                     if(sel_unit->in_placement && sel_evt)
@@ -3648,6 +3813,8 @@ void MainFrame::OnCanvasLMouseDown(wxMouseEvent& event)
                     if(sel_unit)
                         sel_unit->in_placement = false;
                     sel_evt->in_placement = !sel_evt->in_placement;                    
+                    if(sel_evt->in_placement)
+						sel_evt->position_orig = sel_evt->position; // store orig position for canceling move
                     if(!sel_evt->in_placement)
                         HistoryPush();
                 }
@@ -4131,7 +4298,7 @@ void MainFrame::OnToolBtnClick(wxRibbonButtonBarEvent& event)
 
     auto* button = sourceBar->GetItemById(id);
     auto* object = static_cast<SpellObject*>(sourceBar->GetItemClientData(button));
-    spell_tool.Set();
+    OnClearBuf(event);
     const int result = object
         ? spell_map->SetBuffer(object)
         : ([&]() -> int {

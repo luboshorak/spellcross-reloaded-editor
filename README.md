@@ -29,6 +29,8 @@ The editor and game keep separate `config.ini` files. You do not have to copy re
 - Sprite graphics, palettes, animations, text and other supported original resources.
 - Maps and mission files for testing in Spellcross Reloaded.
 
+The v0.93 beta upstream update adds unit placement and overlap checks, bulk edits across target DEF files, and support for the `OnKill` and `EnemiesRemaining` events in HonzaQ's v1.30 patch. The Visual Studio solution also builds the standalone `spellcross_gr_encoder` command-line tool. Pass it an exported `.info` file or a directory of them.
+
 The original editor's viewers, import/export tools and resource browsers are still available. Some advanced map-editing operations remain experimental rather than fully automated.
 
 ## Reloaded map-editing features
