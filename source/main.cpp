@@ -38,6 +38,7 @@
 #include "resource.h"
 #include "main.h"
 #include "reloaded_bootstrap.h"
+#include "reloaded_missions.h"
 #include "other.h"
 #include "simpleini.h"
 #include "spellcross.h"
@@ -1752,11 +1753,25 @@ void MainFrame::OnUnitViewDebug(wxCommandEvent& event)
 // open new map
 void MainFrame::OnOpenMap(wxCommandEvent& event)
 {
-    // split path to folder and file
+    // Original tactical missions live inside COMMON.FS, even when game data
+    // came from an ISO. Export them as editable loose files on first browse.
+    // Keep them alongside the selected edition to avoid mixing CZ/EN maps.
+    const auto originalMaps = spell_data->common_fs_source_path.parent_path() / "editor_maps";
+    std::string exportError;
+    if (!reloaded_missions::EnsureExtracted(spell_data->common_fs, originalMaps, exportError)) {
+        wxMessageBox(wxString::FromUTF8(exportError.c_str()),
+            "Original Spellcross missions", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    // Default to the extracted missions, retaining the last opened map
+    // only when it is a real file (e.g. a user mod).
     std::filesystem::path last_path = spell_map->GetTopPath();
-    wstring dir = last_path.parent_path(); dir += wstring(L"\\");
-    wstring name = last_path.filename();
-    
+    std::error_code mapError;
+    const bool hasLastMap = std::filesystem::is_regular_file(last_path, mapError);
+    wstring dir = (hasLastMap ? last_path.parent_path() : originalMaps).wstring();
+    wstring name = hasLastMap ? last_path.filename().wstring() : L"M01_01A.DEF";
+
     // show open dialog
     wxFileDialog openFileDialog(this,_("Open Spellcross Map File"),dir,name,"Map script file (*.def)|*.def|Map data file (*.dta)|*.dta",
         wxFD_OPEN|wxFD_FILE_MUST_EXIST);
