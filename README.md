@@ -71,7 +71,9 @@ Keep backups, especially when modifying original missions. These tools are still
 
 Neither repository includes the commercial Spellcross archives. You'll need data from your own copy.
 
-The **game** can import a raw ISO 9660 `.iso` directly. The **editor's own standalone import flow** uses a mounted CD/ISO folder or `DATA/INSTALL.DTA`, but it can reuse archives already imported by Reloaded. The editor also needs its supplied `data/` support files; its `COMMON.fs` is *not* the retail game's `COMMON.FS`.
+The game and editor can both import a local ISO 9660 `.iso` without mounting it. The editor also accepts a mounted disc or extracted CD folder with `INSTALL.DTA`, an installed game folder, and individual archives. In a combined installation the editor can reuse the game's configured sources. To switch editions or choose a mod folder, open **File → Game data setup**.
+
+The editor needs its bundled `data/` support files. Its auxiliary `COMMON.fs` is separate from the original game's archive.
 
 ## Build from source
 
@@ -101,7 +103,7 @@ More on the build tools, optional `-WxRoot` and video inputs: [combined build gu
 
 The editor uses libraries including [wxWidgets](https://www.wxwidgets.org/), [SimpleIni](https://github.com/brofield/simpleini), [RtAudio](https://github.com/thestk/rtaudio), [cxxmidi](https://github.com/5tan/cxxmidi) and [Spellcross Mod Launcher](https://github.com/smaslan/Spellcross-Mod-Launcher).
 
-The editor code is available under the [MIT License](./LICENSE), with original authorship retained. That license does not cover the commercial Spellcross game assets. This is an independent fan project.
+The editor is available under the [MIT License](./LICENSE). The [Reloaded ISO reader](./LICENSE-Reloaded-Importer.txt) is covered by CPAL-1.0. That license does not cover the commercial Spellcross game assets. This is an independent fan project.
 
 ## Unit definitions editor
 

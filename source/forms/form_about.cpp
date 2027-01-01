@@ -170,7 +170,10 @@ FormAbout::FormAbout( wxWindow* parent,std::string ver_label, wxWindowID id, con
 		"simpleini: cross-platform library handling INI-style conf. files (https://github.com/brofield/simpleini)\n"
 		"RtAudio: multiplatform audio API (https://github.com/thestk/rtaudio)\n"
 		"cxxmidi: multiplatform midi library (https://github.com/5tan/cxxmidi)";
-	txtDesc->SetValue(desc);
+	txtDesc->SetValue(wxString::FromUTF8(
+        "Copyright (c) 2026 Luboš Horák\n"
+        "Spellcross Reloaded by Luboš Horák; foundations by Stanislav Mašláň.\n"
+        "https://github.com/luboshorak/spellcross-reloaded\n\n") + desc);
 }
 
 FormAbout::~FormAbout()

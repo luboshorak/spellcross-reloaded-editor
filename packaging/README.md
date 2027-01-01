@@ -62,6 +62,7 @@ data/
 required wxWidgets/vcpkg DLLs
 third-party-licenses/
 LICENSE.txt
+LICENSE-Reloaded-Importer.txt
 BUILD-INFO.txt
 README-FIRST.txt
 ```
@@ -74,8 +75,10 @@ game's COMMON.FS archive.
 Extract to a writable directory and run spellcross_map_editor.exe. The
 editor's startup bootstrap looks for its own data/ files, writes a fresh
 config.ini and asks for original game data if it cannot find a valid path.
-A mounted original Spellcross CD/ISO can be selected for the standalone
-INSTALL.DTA import. Back up config.ini before replacing an existing editor.
+Choose an original ISO directly, import from a mounted CD or extracted CD
+folder, or point the editor at installed DATA or individual archives. Imports
+go into a fresh folder under `game_data/imports/`. Use **File → Game data
+setup** to switch sources or select a mod's MAKE folder.
 
 Run `.\spellcross_gr_encoder.exe <file.info or folder>` from a terminal to
 encode graphics described by exported .info files. Run it with `--help` for
