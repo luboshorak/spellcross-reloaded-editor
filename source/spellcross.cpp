@@ -327,6 +327,7 @@ int SpellData::Reload(std::filesystem::path &data_path,std::filesystem::path& cd
 		last_error = string_format("Loading COMMON.FS archive failed (%s)!",error.what());
 		return(1);
 	}
+	if(inspect_archive) inspect_archive(*common_fs);
 	auto aux_common_path = spec_path / "common.fs";
 	try {
 		common_fs->Append(aux_common_path);
@@ -482,6 +483,10 @@ int SpellData::Reload(std::filesystem::path &data_path,std::filesystem::path& cd
 			last_error = string_format("Loading \"%ls\" archive failed:\n%s",arch_path,error.what());
 			return(1);
 		}
+
+		// SR and the editor ship different optional sprites. Only retail
+		// members belong to the shared completeness check.
+		if(inspect_archive) inspect_archive(*terrain_fs);
 
 		// try load aux FS data
 		auto aux_path = std::filesystem::path(spec_path) / std::filesystem::path(name);

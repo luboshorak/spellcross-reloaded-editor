@@ -38,6 +38,7 @@
 #include "resource.h"
 #include "main.h"
 #include "reloaded_bootstrap.h"
+#include "standalone_cache.h"
 #include "other.h"
 #include "simpleini.h"
 #include "spellcross.h"
@@ -178,10 +179,21 @@ bool MyApp::OnInit()
 
     // --- try load Spellcross data
     spell_data = new SpellData();
+    const auto root = reloaded_sources::FindWorkspaceRoot(editor_exe_dir);
+    const bool standalone = !reloaded_sources::IsFile(root / "Spellcross.exe");
+    StandaloneCache cache(editor_exe_dir / "temp");
+    if (standalone)
+        spell_data->inspect_archive = [&](FSarchive& archive) { cache.inspect(archive); };
     if(MainFrame::LoadSpellData(NULL, m_config, spell_data))
     {        
         OnExit();
         return(false);
+    }
+
+    spell_data->inspect_archive = {};
+    if (standalone && !cache.prepare()) {
+        OnExit();
+        return false;
     }
 
     // last export path
@@ -218,6 +230,12 @@ bool MyApp::OnInit()
             return false;
         }
         map_path = requested.wstring();
+    }
+    else if (standalone && map_path.empty())
+    {
+        const auto first = editor_exe_dir / "temp" / "COMMON" / "M01_01A.DEF";
+        if (reloaded_sources::IsFile(first))
+            map_path = first.wstring();
     }
     spell_map = new SpellMap();
     spell_map->hide_map_load_warnings = m_config.hide_map_warnings;

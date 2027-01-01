@@ -200,6 +200,12 @@ Run spellcross_map_editor.exe from this extracted directory.
 At first start choose your own original Spellcross files (COMMON.FS,
 UNITS.FSU and TEXTS.FS), or import from a mounted CD/ISO with INSTALL.DTA.
 
+Use the complete original DATA folder, including INFO.FS. On first load
+the editor prepares temp beside the EXE and opens the first mission.
+Use File > Open Map to browse temp/COMMON. Missing files can be added
+after confirmation. Suspected truncations are listed before replacement.
+Back up your changes before confirming replacement.
+
 The included data/COMMON.fs is auxiliary EDITOR data, NOT the retail
 game COMMON.FS. No commercial game data or Reloaded game executable
 are included. The editor stores its config.ini beside the EXE; back up

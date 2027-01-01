@@ -83,6 +83,8 @@ private:
 	FSarchive* info_fs;
 
 public:
+	// Optional startup observer, before the loader releases decoded archives.
+	std::function<void(FSarchive&)> inspect_archive;
 	// data paths
 	std::wstring data_path;
 	std::wstring cd_data_path;
