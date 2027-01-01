@@ -1758,7 +1758,7 @@ void MainFrame::OnOpenMap(wxCommandEvent& event)
     // Keep them alongside the selected edition to avoid mixing CZ/EN maps.
     const auto originalMaps = spell_data->common_fs_source_path.parent_path() / "editor_maps";
     std::string exportError;
-    if (!reloaded_missions::EnsureExtracted(spell_data->common_fs, originalMaps, exportError)) {
+    if (!reloaded_missions::EnsureExtracted(spell_data->GetCommonArchive(), originalMaps, exportError)) {
         wxMessageBox(wxString::FromUTF8(exportError.c_str()),
             "Original Spellcross missions", wxOK | wxICON_ERROR, this);
         return;
