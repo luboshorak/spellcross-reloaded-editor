@@ -6,6 +6,8 @@
 #pragma once
 
 #include "SimpleIni.h"
+#include <windows.h>
+#include <cstdio>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -312,10 +314,30 @@ inline bool SegmentMatches(std::ifstream& src, const InstallEntry& e, const fs::
     return true;
 }
 
+// Create staging files exclusively. A previous interrupted import or a
+// concurrent editor may own the first .partial name.
+template<typename Writer>
+inline bool WriteViaPartial(const fs::path& dst, bool replace, Writer write) {
+    auto tmp = dst;
+    FILE* file = nullptr;
+    do {
+        tmp += L".partial";
+        if (_wfopen_s(&file, tmp.c_str(), L"wbx") != EEXIST) break;
+    } while (!file);
+    if (!file) return false;
+    const bool written = write(file);
+    const bool closed = fclose(file) == 0;
+    if (written && closed && MoveFileExW(tmp.c_str(), dst.c_str(),
+            replace ? MOVEFILE_REPLACE_EXISTING : 0)) return true;
+    DeleteFileW(tmp.c_str());
+    return false;
+}
+
 // Import only the DOS installer's DATA directory. Do not overwrite a matching
 // archive; use a temporary .partial file before replacing a changed copy.
 inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& target,
-                                       std::vector<fs::path>& imported, std::string& error) {
+                                       std::vector<fs::path>& imported, std::string& error,
+                                       bool preserve_existing) {
     imported.clear();
     std::vector<std::string> dirs;
     std::vector<InstallEntry> files;
@@ -335,34 +357,21 @@ inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& targ
             e.name.find('\\') != std::string::npos ||
             e.name.find(':') != std::string::npos) continue;
         auto dst = target / e.name;
-        if (SegmentMatches(in, e, dst)) { imported.push_back(dst); continue; }
+        if ((preserve_existing && IsFile(dst)) || SegmentMatches(in, e, dst)) { imported.push_back(dst); continue; }
         in.clear();
         in.seekg(e.offset, std::ios::beg);
         if (!in) { error = "Cannot seek to " + e.name; return false; }
-        auto tmp = dst;
-        tmp += ".partial";
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) { error = "Cannot create " + tmp.string(); return false; }
-        std::uint64_t remain = e.size;
-        while (remain) {
-            size_t n = static_cast<size_t>(std::min<std::uint64_t>(remain, buf.size()));
-            in.read(buf.data(), static_cast<std::streamsize>(n));
-            out.write(buf.data(), static_cast<std::streamsize>(n));
-            if (!in || !out) {
-                out.close();
-                fs::remove(tmp, ec);
-                error = "Failed extracting " + e.name;
-                return false;
+        if (!WriteViaPartial(dst, !preserve_existing, [&](FILE* out) {
+            std::uint64_t remain = e.size;
+            while (remain) {
+                size_t n = static_cast<size_t>(std::min<std::uint64_t>(remain, buf.size()));
+                if (!in.read(buf.data(), n) || fwrite(buf.data(), 1, n, out) != n)
+                    return false;
+                remain -= n;
             }
-            remain -= n;
-        }
-        out.close();
-        fs::remove(dst, ec);
-        ec.clear();
-        fs::rename(tmp, dst, ec);
-        if (ec) {
-            fs::remove(tmp, ec);
-            error = "Cannot finalize " + dst.string();
+            return true;
+        })) {
+            error = "Cannot extract " + dst.string();
             return false;
         }
         imported.push_back(dst);
@@ -372,12 +381,12 @@ inline bool ExtractInstallDtaDataFiles(const fs::path& src, const fs::path& targ
 }
 
 inline void CopyCdSidecar(const fs::path& cd_data_dir, const fs::path& target,
-                          const std::string& name, const std::string& alias = "") {
+                          bool preserve_existing, const std::string& name, const std::string& alias = "") {
     const auto src = FileIn(cd_data_dir, name);
     if (src.empty()) return;
     std::error_code ec;
     fs::copy_file(src, target / (alias.empty() ? name : alias),
-                  fs::copy_options::overwrite_existing, ec);
+                  preserve_existing ? fs::copy_options::skip_existing : fs::copy_options::overwrite_existing, ec);
 }
 
 } // namespace reloaded_sources

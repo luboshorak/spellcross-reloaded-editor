@@ -119,3 +119,17 @@ The game repository has a separate automated submodule synchronization for
 **editor source/data changes**. This editor packaging workflow deliberately
 does not trigger that synchronization. Existing game release mechanics and
 version numbers are unchanged.
+
+## Standalone startup regression test
+
+After a Release x64 build, run the following command on Windows with the
+original installed DATA directory including INFO.FS. The optional second
+argument is an existing SR temp directory from the same game version.
+
+~~~powershell
+python tests/smoke_standalone_startup.py "$data" "$gameCache"
+~~~
+
+The test launches the editor in an isolated temporary directory. It checks
+first mission loading, a repeat launch, custom data, accepting and declining
+repairs, reuse of a copied SR cache and combined mode with --open-map.

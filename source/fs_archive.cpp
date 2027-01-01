@@ -28,9 +28,8 @@ FSarchive::FSarchive(std::string name)
 }
 
 // load entire archive file
-FSarchive::FSarchive(wstring path, int options)
+FSarchive::FSarchive(wstring path, int options) : FSarchive()
 {
-	m_lzw = NULL;
 	m_fs_name = std::filesystem::path(path).filename().string();
 	Append(path, options);
 }
@@ -54,8 +53,13 @@ void FSarchive::Append(wstring path,int options)
 	}
 
 	// get count of files in archive
+	fr.seekg(0, ios::end);
+	const streamoff length = fr.tellg();
+	fr.seekg(0);
 	uint32_t count;
-	fr.read((char*)&count,sizeof(uint32_t));
+	if(!fr.read((char*)&count,sizeof(count)) || length < 4 ||
+		count > (length - 4) / 21)
+		throw runtime_error("Truncated FS directory!");
 
 	// rellocate file list
 	m_files.reserve(m_files.size() + count);
@@ -80,6 +84,12 @@ void FSarchive::Append(wstring path,int options)
 		uint32_t aflen;
 		fr.read((char*)&aflen,sizeof(uint32_t));
 
+		if(!fr || static_cast<streamoff>(afofs) + aflen > length)
+		{
+			delete file;
+			throw runtime_error("Truncated FS member!");
+		}
+
 		// file position and size on FS
 		file->file_size = aflen;
 		file->file_pos = afofs;
@@ -99,7 +109,11 @@ void FSarchive::Append(wstring path,int options)
 			file->data.resize(aflen);
 			streampos next = fr.tellg();
 			fr.seekg(afofs);
-			fr.read((char*)file->data.data(),aflen);
+			if(!fr.read((char*)file->data.data(),aflen))
+			{
+				delete file;
+				throw runtime_error("Cannot read FS member!");
+			}
 			fr.seekg(next);
 
 			// optional deLZ of known types
@@ -109,6 +123,11 @@ void FSarchive::Append(wstring path,int options)
 				if(options & Options::DELZ_LZ && ext.compare(".LZ") == 0 
 					|| options & Options::DELZ_LZ0 && ext.compare(".LZ0") == 0)
 				{				
+					if(!aflen)
+					{
+						delete file;
+						throw runtime_error("Empty compressed FS member!");
+					}
 					auto &data = m_lzw->Decode(&file->data[0],&file->data[0] + aflen);
 					if(data.empty())
 					{

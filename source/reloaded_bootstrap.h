@@ -79,17 +79,25 @@ inline bool Prepare(CSimpleIniA& ini, const fs::path& executable_dir,
             }
             // User data are installed alongside the Reloaded workspace, never
             // into source control or into the Mašláň editor's auxiliary data.
-            const fs::path destination = FindWorkspaceRoot(executable_dir) / "game_data" / "DATA";
+            const auto root = FindWorkspaceRoot(executable_dir);
+            const fs::path destination = root / "game_data" / "DATA";
+            const bool preserve = !IsFile(root / "Spellcross.exe");
+            std::error_code ec;
+            if (preserve && IsDir(destination) && !fs::is_empty(destination, ec) &&
+                wxMessageBox("Incomplete game data in " + wxString(destination.wstring()) +
+                    "\n\nImport missing files only? Existing files will be kept.",
+                    "Spellcross import", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING) != wxYES)
+                return false;
             std::vector<fs::path> imported;
             std::string error;
-            if (!ExtractInstallDtaDataFiles(install, destination, imported, error)) {
+            if (!ExtractInstallDtaDataFiles(install, destination, imported, error, preserve)) {
                 wxMessageBox(wxString::FromUTF8(error.c_str()), "Spellcross import", wxOK | wxICON_ERROR);
                 return false;
             }
-            CopyCdSidecar(install.parent_path(), destination, "INFO.FS");
-            CopyCdSidecar(install.parent_path(), destination, "MOVIE.FS");
-            CopyCdSidecar(install.parent_path(), destination, "MOVIES.FS", "MOVIE.FS");
-            CopyCdSidecar(install.parent_path(), destination, "SPEAKER.FS");
+            CopyCdSidecar(install.parent_path(), destination, preserve, "INFO.FS");
+            CopyCdSidecar(install.parent_path(), destination, preserve, "MOVIE.FS");
+            CopyCdSidecar(install.parent_path(), destination, preserve, "MOVIES.FS", "MOVIE.FS");
+            CopyCdSidecar(install.parent_path(), destination, preserve, "SPEAKER.FS");
             data_dir = destination;
             cd_dir = destination;
         } else {
