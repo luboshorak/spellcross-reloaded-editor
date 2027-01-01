@@ -51,6 +51,7 @@ function Find-Tool([string]$Name, [string]$VsWhereGlob) {
 Assert-File $project
 Assert-File $tool
 Assert-File (Join-Path $root 'LICENSE')
+Assert-File (Join-Path $root 'LICENSE-Reloaded-Importer.txt')
 $assetFiles = @('COMMON.fs', 'DEVAST.con', 'DEVAST.fs', 'PUST.con',
                 'PUST.fs', 'T11.FS', 'T11.con', 'font_spellcross_7pix.fnt',
                 'font_spellcross_14pix.fnt', 'units.fsa')
@@ -133,6 +134,7 @@ New-Item -ItemType Directory -Path $stageData -Force | Out-Null
 Copy-Item -LiteralPath $exe, $encoder -Destination $stage
 Copy-Item -LiteralPath $tool -Destination (Join-Path $stage 'render_unit_model.py')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE-Reloaded-Importer.txt') -Destination $stage
 foreach ($f in $assetFiles) {
     Copy-Item -LiteralPath (Join-Path $assets $f) -Destination (Join-Path $stageData $f)
 }
@@ -210,8 +212,10 @@ SPELLCROSS MAP EDITOR - STANDALONE WINDOWS X64
 Version: $Version
 
 Run spellcross_map_editor.exe from this extracted directory.
-At first start choose your own original Spellcross files (COMMON.FS,
-UNITS.FSU and TEXTS.FS), or import from a mounted CD/ISO with INSTALL.DTA.
+At first start choose an original Spellcross .iso file, a CD or mounted
+image with INSTALL.DTA, an installed DATA folder, or individual archives.
+A local ISO can be imported directly without mounting it. The editor can
+also reuse game data already configured in a combined Reloaded installation.
 
 The included data/COMMON.fs is auxiliary EDITOR data, NOT the retail
 game COMMON.FS. No commercial game data or Reloaded game executable

@@ -11,6 +11,7 @@
 #include "other.h"
 #include "LZ_spell.h"
 #include "riff_loader.h"
+#include "reloaded_sources.h"
 
 #include <fstream>
 #include <filesystem>
@@ -22,13 +23,22 @@
 // search all available videos
 SpellVideoResources::SpellVideoResources(std::vector<std::filesystem::path> folders)
 {	
-	// make list of all possible source archives
+	// Search all existing video roots so modular archives can add clips.
 	std::vector<std::filesystem::path> archives;
-	for(auto &folder: folders)
-	{		
-		archives.push_back(std::filesystem::path(folder) / std::filesystem::path("SPEAKER.FS"));
-		archives.push_back(std::filesystem::path(folder) / std::filesystem::path("MOVIE.FS"));
-	}
+	const auto add = [&](const std::filesystem::path& path) {
+		if (!path.empty() && std::find(archives.begin(), archives.end(), path) == archives.end())
+			archives.push_back(path);
+	};
+	const auto addFolder = [&](const std::filesystem::path& folder) {
+		add(reloaded_sources::FileIn(folder, "SPEAKER.FS"));
+		auto movie = reloaded_sources::FileIn(folder, "MOVIE.FS");
+		if (movie.empty()) movie = reloaded_sources::FileIn(folder, "MOVIES.FS");
+		add(movie);
+	};
+	if (!folders.empty()) addFolder(folders.front());
+	add(reloaded_sources::FindOverriddenArchive("SPEAKER.FS"));
+	add(reloaded_sources::FindOverriddenArchive("MOVIE.FS"));
+	for (const auto& folder : folders) addFolder(folder);
 
 	// for each candidate:
 	for(auto &archive: archives)

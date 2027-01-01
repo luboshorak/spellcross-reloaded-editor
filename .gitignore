@@ -4,3 +4,4 @@ builds/x64
 # Editor-only build and release artifacts
 support/
 dist/
+game_data/
