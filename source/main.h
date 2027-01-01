@@ -198,6 +198,7 @@ private:
     void OnTreesRandomizerPanel(wxCommandEvent& event);
     void OnTreesRandomizer(wxCommandEvent& event);
     void OnUnitsEditor(wxCommandEvent& event);
+    void OnCheckOverlapUnits(wxCommandEvent& event);
 
     void OnCycleBrushVariant(wxCommandEvent& event);
     void OnToolBtnClick(wxRibbonButtonBarEvent& event);
@@ -242,7 +243,7 @@ private:
     void OnUnitClick_cb(int action);
 
     // version string
-    const std::string c_str_ver_label = "V0.92 (beta), build: " __DATE__;
+    const std::string c_str_ver_label = "V0.93 (beta), build: " __DATE__;
 
 
     MapXY m_drag_sel_start;
@@ -409,6 +410,10 @@ private:
         ID_POP_REM_SEE_PLACE,
         ID_POP_ADD_TURN,
         ID_POP_REM_TURN,
+        ID_POP_ADD_ON_KILL,
+        ID_POP_REM_ON_KILL,
+        ID_POP_ADD_ENEMIES_REMAINING,
+        ID_POP_REM_ENEMIES_REMAINING,
         ID_POP_ADD_SAVE_UNIT,
         ID_POP_ADD_TRANSPORT_UNIT,
         ID_POP_ADD_DESTROY_UNIT,
@@ -436,7 +441,9 @@ private:
         ID_POP_REM_SOUND,
         ID_POP_UNIT_TO_SEE_PLACE,
         ID_POP_PERSIST_SEL_CLEAR,
-        ID_POP_PERSIST_SEL_ALL
+        ID_POP_PERSIST_SEL_ALL,
+		ID_POP_ADD_DESTROY_OBJECT,
+        ID_POP_REM_DESTROY_OBJECT
     };
 
     // maximum size of minimap panel
@@ -536,7 +543,8 @@ enum
     ID_TreeRandCfg,
     ID_UnitsEditor,
     ID_CycleBrushNext,
-    ID_CycleBrushPrevious
+    ID_CycleBrushPrevious,
+    ID_CheckOverlapUnits
 };
 
 

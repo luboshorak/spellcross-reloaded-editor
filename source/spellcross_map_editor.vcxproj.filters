@@ -198,6 +198,9 @@
     <ClCompile Include="forms\form_units_edit.cpp">
       <Filter>Source Files\forms</Filter>
     </ClCompile>
+    <ClCompile Include="spell_gr_encoder_core.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="fs_archive.h">
@@ -433,6 +436,9 @@
     </ClInclude>
     <ClInclude Include="forms\form_units_edit.h">
       <Filter>Header Files\forms</Filter>
+    </ClInclude>
+    <ClInclude Include="spell_gr_encoder_core.h">
+      <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

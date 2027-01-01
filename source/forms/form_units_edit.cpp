@@ -51,7 +51,7 @@ FormUnitsEdit::FormUnitsEdit( wxWindow* parent, wxWindowID id,SpellData *spell_d
 	: wxFrame( parent, id, title, pos, size, style ),
 	m_spell_data(spell_data)
 {
-	// <wxFormsBuilder> - Section auto-inserted from 'forms.cpp' class 'FormUnitsEdit' on 2026-10-19 18:36:50
+	// <wxFormsBuilder> - Section auto-inserted from 'forms.cpp' class 'FormUnitsEdit' on 2026-12-19 15:54:30
 	this->SetSizeHints( wxDefaultSize, wxDefaultSize );
 	this->SetBackgroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_MENU ) );
 	
@@ -101,6 +101,9 @@ FormUnitsEdit::FormUnitsEdit( wxWindow* parent, wxWindowID id,SpellData *spell_d
 	lboxTargetDef = new wxListBox( this, wxID_LBOX_TARGET_DEFS, wxDefaultPosition, wxDefaultSize, 0, NULL, wxLB_ALWAYS_SB|wxLB_MULTIPLE );
 	bSizer131->Add( lboxTargetDef, 1, wxBOTTOM|wxRIGHT|wxLEFT|wxEXPAND, 5 );
 	
+	cbToAllTargets = new wxCheckBox( this, wxID_CB_TO_ALL, wxT("Apply changes to target DEF(s)"), wxDefaultPosition, wxDefaultSize, 0 );
+	bSizer131->Add( cbToAllTargets, 0, wxALL, 5 );
+
 	
 	bSizer129->Add( bSizer131, 0, wxEXPAND, 5 );
 	
@@ -464,7 +467,7 @@ FormUnitsEdit::FormUnitsEdit( wxWindow* parent, wxWindowID id,SpellData *spell_d
 	this->Centre( wxBOTH );
 	
 
-	// </wxFormsBuilder> - Section auto-inserted from 'forms.cpp' class 'FormUnitsEdit' on 2026-10-19 18:36:50
+	// </wxFormsBuilder> - Section auto-inserted from 'forms.cpp' class 'FormUnitsEdit' on 2026-12-19 15:54:30
 
 	RescaleWindowDPI(this);
 
@@ -911,6 +914,8 @@ FormUnitsEdit::~FormUnitsEdit()
 // close window
 void FormUnitsEdit::OnClose(wxCloseEvent& ev)
 {
+	// stop refresh timer
+	m_timer.Stop();
 	// signalize to caller
 	wxPostEvent(GetParent(),ev);
 	ev.Skip();
@@ -1293,7 +1298,8 @@ void FormUnitsEdit::OnSelectUnit(wxCommandEvent& event)
 	pgPropGrp->AppendIn(grp,new wxEnumPropertyExt("Projectile name",wxT(""),MapToPGenumChoices(proj_names),&m_unit->projetile_name));
 	pgPropGrp->AppendIn(grp,new wxEnumPropertyExt("Unit INFO.FS resource name",wxT(""),MapToPGenumChoices(info_names),&m_unit->info));
 	pgPropGrp->AppendIn(grp,new wxEnumPropertyExt("Unit glyph icon name",wxT(""),MapToPGenumChoices(icon_names),&m_unit->icon));
-	pgPropBasic->AppendIn(grp,new wxIntPropertyExt("Visible man count",wxT(""),&m_unit->vis,0,5));
+	pgPropGrp->AppendIn(grp,new wxIntPropertyExt("Visible man count",wxT(""),&m_unit->vis,0,5));
+	pgPropGrp->AppendIn(grp, new wxEnumPropertyExt("Die stain type (HonzaQ patch V1.30+)",wxT(""),MapToPGenumChoices(SpellUnitRec::c_str_die_stain_types),&m_unit->fire_flags,SpellUnitRec::FIRE_DIE_STAIN_MASK));
 	
 	grp = pgPropGrp->Append(new wxPropertyCategory("Light unit attack:"));
 	pgPropGrp->AppendIn(grp,new wxBoolPropertyExt("Visible projectile",wxT(""),&m_unit->projectile_visible,SpellUnitRec::PROJECTILE_LIGHT));
@@ -1479,6 +1485,7 @@ void FormUnitsEdit::FillSounds()
 	//setPGsize(pgSndRes);
 }
 
+// play sound on double click
 void FormUnitsEdit::OnSndDoubleClick(wxPropertyGridEvent& event)
 {
 	wxPGProperty* prop = event.GetProperty();
@@ -3437,6 +3444,8 @@ void FormUnitsEdit::OnUnitsPupupOpen(wxMouseEvent& event)
 	auto unit_id = lboxUnits->GetNextItem(-1,wxLIST_NEXT_ALL,wxLIST_STATE_SELECTED);
 	if(unit_id >= 0 && lboxUnits->GetSelectedItemCount() == 1)
 		menu.Append((int)PopupActions::DUP_UNIT,"Duplicate unit");
+	if(m_units && unit_id >= 0 && unit_id == m_units->Count() - 1 && lboxUnits->GetSelectedItemCount() == 1)
+		menu.Append((int)PopupActions::REM_UNIT,"Remove unit");
 
 	wxArrayInt sel;
 	lboxTargetDef->GetSelections(sel);
@@ -3469,6 +3478,22 @@ void FormUnitsEdit::OnUnitsPupup(wxCommandEvent& event)
 		wxCommandEvent createEvent;
 		OnNewUnit(createEvent);
 	}
+	else if(menu_id == PopupActions::REM_UNIT)
+	{
+		if (!m_units)
+			return;
+		const auto unit_id = lboxUnits->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+		if (unit_id < 0 || unit_id != m_units->Count() - 1 || lboxUnits->GetSelectedItemCount() != 1)
+			return;
+		if (m_units->RemoveUnit(unit_id))
+			return;
+
+		wxCommandEvent refresh(wxEVT_COMMAND_LISTBOX_SELECTED, wxID_LBOX_DEFS);
+		refresh.SetEventObject(lboxDEF);
+		refresh.SetInt(lboxDEF->GetSelection());
+		OnSelectDEF(refresh);
+		lboxUnits->Refresh();
+	}
 	else if(menu_id == PopupActions::DUP_UNIT)
 	{
 		if(!m_units)
@@ -3496,7 +3521,7 @@ void FormUnitsEdit::OnUnitsPupup(wxCommandEvent& event)
 		wxArrayInt sel;
 		lboxTargetDef->GetSelections(sel);
 		for(auto &id: sel)
-			if(id >= 0 && id < m_defs.size())
+			if(id >= 0 && id < m_defs.size() && m_defs[id] != m_units)
 				def_list.push_back(m_defs[id]);
 		
 		// for each unit
@@ -3685,7 +3710,36 @@ void FormUnitsEdit::OnPGpropChange(wxPropertyGridEvent& event)
 	auto obj = (wxPGobj*)prop->GetClientObject();
 	if(obj)
 	{
+		// update unit property
 		obj->Update();
+
+		if(cbToAllTargets->GetValue())
+		{
+			// also copy to target DEFs
+			std::vector<std::shared_ptr<SpellUnits>> def_list;
+			wxArrayInt sel;
+			lboxTargetDef->GetSelections(sel);
+			for(auto &id: sel)
+				if(id >= 0 && id < m_defs.size())
+					def_list.push_back(m_defs[id]);
+
+			// target unit
+			if(!m_units)
+				return;
+			if(!m_unit)
+				return;
+			int uid = m_unit->type_id;
+
+			// for each target:
+			for(auto &def: def_list)
+			{
+				auto target_unit = def->GetUnit(uid);
+				if(!target_unit)
+					continue;
+				obj->Copy(m_unit,target_unit);
+			}
+		}
+
 		
 		auto name = prop->GetName().ToStdString();
 		if(iequals({"action_type"s,"die_action_type"s},name) >= 0)

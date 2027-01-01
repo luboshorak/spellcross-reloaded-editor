@@ -752,6 +752,9 @@ int SpellMap::Create(SpellData* spelldata, const char *terr_name, int x, int y, 
 	unit_view->ClearUnitsView(ViewRange::ClearMode::RESET);
 
 	SortUnits();
+
+	// init unit pointer PNM
+	pnm_sipka = MapLayer4(spelldata->gres.pnm_sipka);
 	
 	// unlock map
 	is_valid = true;
@@ -2208,6 +2211,15 @@ int SpellMap::SaveDEF(std::wstring path)
 {
 	last_error = "";
 
+	// check for overlapping units
+	std::string overlap_errors;
+	std::vector<MapUnit*> units_list;
+	if(CheckOverlapUnits(overlap_errors, units_list))
+	{
+		last_error = string_format("Saving map DEF file: overlapping units found:\n%s", overlap_errors);
+		return(1);
+	}
+
 	// renumber unit IDs to be compatible with spellcross
 	if(SortUnitIDs())
 	{
@@ -2265,7 +2277,9 @@ int SpellMap::SaveDEF(std::wstring path)
 		SpellMapEventRec::EvtTypes::EVT_TRANSPORT_UNIT,
 		SpellMapEventRec::EvtTypes::EVT_SAVE_UNIT,
 		SpellMapEventRec::EvtTypes::EVT_SURVIVE_TURNS,
-		SpellMapEventRec::EvtTypes::EVT_TURN,		
+		SpellMapEventRec::EvtTypes::EVT_TURN,
+		SpellMapEventRec::EvtTypes::EVT_ON_KILL,
+		SpellMapEventRec::EvtTypes::EVT_ENEMIES_REMAINING,
 		SpellMapEventRec::EvtTypes::EVT_DESTROY_UNIT,
 		SpellMapEventRec::EvtTypes::EVT_DESTROY_OBJ,
 		SpellMapEventRec::EvtTypes::EVT_DESTROY_ALL};
@@ -2921,8 +2935,8 @@ tuple<double,double> MapSounds::GetViewVolume(int index,int xs_ofs,int ys_ofs,in
 	// get mean sound position (w. average by volume)
 	MapXY pos(0,0);
 	int count = 0;
-	for(int y = ys_ofs; y < ys_ofs + ys_size; y++)
-		for(int x = xs_ofs; x < xs_ofs + xs_size; x++)
+	for(int y = ys_ofs; y < std::min(ys_ofs + ys_size, y_size); y++)
+		for(int x = xs_ofs; x < std::min(xs_ofs + xs_size, x_size); x++)
 		{					
 			int w = (int)map[x + y*x_size];
 			pos.x += w*x;
@@ -4745,8 +4759,6 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 
 	// lock stuff while rendering	
 	LockMap();
-	unit_range->ResultLock(true);
-	unit_view->ResultLock(true);
 
 	// make local copies of layers so tools and clipboard can override'em (not very effective solution)
 	std::vector<MapSprite> tiles = this->tiles;
@@ -4759,22 +4771,6 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 	std::vector<MapXY> counter_attack_start_alinace = this->counter_attack_post_player;
 	std::vector<MapXY> portals = this->portals;
 	
-
-	// edit tool pre-processing:
-	/*if(msel.size() && tool && tool->isObject())
-	{
-		// object tool selected (house, etc.)
-		auto obj = tool->GetObject();
-		// place object's tiles to L1
-		obj->PlaceMapTiles(tiles,x_size,y_size,msel[0]);
-	}*/
-	/*if(msel.size() && tool && tool->isTool())
-	{
-		// tool selected (trees, etc.)
-		auto tool_sprites = terrain->GetToolSprites(*tool);
-		PasteRandSprites(tiles, msel, tool_sprites);
-	}*/
-
 	// clipboard layers override:
 	if(msel.size())
 	{
@@ -4786,9 +4782,14 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 
 	int use_view_mask = game_mode || units_view_debug_mode;
 
+	// lock ranging (must be after PasteBuffer() because of ranging spin lock!
+	unit_range->ResultLock(true);
+	unit_view->ResultLock(true);
+
 	MapUnit* unit = GetSelectedUnit();
 	
-
+	// some unit being placed?
+	bool unit_in_placement = isUnitInPlacement();
 
 	// --- Render Layer 1 - ground sprites ---
 	for (m = 0; m < ys_size; m++)
@@ -4802,7 +4803,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 			int mxy = ConvXY(n + xs_ofs,m + ys_ofs*2);
 
 			// select view area
-			uint8_t *fil = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs*2);				
+			uint8_t *fil = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs*2,unit_in_placement);
 
 			// game mode view range
 			if(use_view_mask && unit_view->view[mxy] == 0)
@@ -4875,7 +4876,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 			int mxy = ConvXY(pos);
 			
 			// game mode view range
-			uint8_t* fil = GetUnitRangeFilter(anm->x_pos,anm->y_pos);
+			uint8_t* fil = GetUnitRangeFilter(anm->x_pos,anm->y_pos,unit_in_placement);
 			if(use_view_mask && unit_view->view[mxy] == 0)
 				continue;
 			else if(use_view_mask && unit_view->view[mxy] == 1)
@@ -4930,7 +4931,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 				int mxy = ConvXY(pos->x,pos->y);
 
 				// game mode view range
-				uint8_t* fil = GetUnitRangeFilter(pos->x,pos->y);
+				uint8_t* fil = GetUnitRangeFilter(pos->x,pos->y,unit_in_placement);
 				if(use_view_mask && unit_view->view[mxy] == 0)
 					continue;
 				else if(use_view_mask && unit_view->view[mxy] == 1)
@@ -5026,7 +5027,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 			int mxy = ConvXY(n + xs_ofs, m + ys_ofs*2);
 
 			// game mode view range
-			uint8_t* fil = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs*2);
+			uint8_t* fil = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs*2,unit_in_placement);
 			if(use_view_mask && unit_view->view[mxy] == 0)
 				continue;
 			else if(use_view_mask && unit_view->view[mxy] == 1)
@@ -5067,7 +5068,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 			int mxy = ConvXY(pos);
 
 			// game mode view range
-			uint8_t* fil = GetUnitRangeFilter(pnm->x_pos,pnm->y_pos);
+			uint8_t* fil = GetUnitRangeFilter(pnm->x_pos,pnm->y_pos,unit_in_placement);
 			if(use_view_mask && unit_view->view[mxy] == 0)
 				continue;
 			else if(use_view_mask && unit_view->view[mxy] == 1)
@@ -5110,7 +5111,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 			int mxy = ConvXY(pos);
 
 			// select view area
-			uint8_t* filter = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs * 2);
+			uint8_t* filter = GetUnitRangeFilter(n + xs_ofs,m + ys_ofs * 2,unit_in_placement);
 
 			// tile selected
 			int is_selected = (msel.size() && msel[0].IsSelected() && msel[0].x - xs_ofs == n && msel[0].y - ys_ofs*2 == m);
@@ -5186,7 +5187,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 						}						
 
 						// render selection pointer for selected unit
-						if(unit_selection && unit_selection == unit)
+						if(unit_selection && unit_selection == unit && pnm_sipka.anim)
 						{
 							Sprite* frame = pnm_sipka.anim->frames[pnm_sipka.frame_ofs];
 							frame->Render(pic, pic_end, mxx, myy + top_y_ofs - pnm_sipka.anim->y_max - 8, pic_x_size, filter);
@@ -5262,7 +5263,7 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 				int mxy = ConvXY(pos->x,pos->y);
 
 				// game mode view range
-				uint8_t* fil = GetUnitRangeFilter(pos->x,pos->y);
+				uint8_t* fil = GetUnitRangeFilter(pos->x,pos->y,unit_in_placement);
 				if(use_view_mask && unit_view->view[mxy] == 0)
 					continue;
 				else if(use_view_mask && unit_view->view[mxy] == 1)
@@ -5430,10 +5431,15 @@ int SpellMap::Render(wxBitmap &bmp, TScroll* scroll, SpellTool *tool,std::functi
 				if(evt->is_objective)
 					label += "\x17";
 				label += evt->type_name;
+				std::vector<std::string> sub_labels;
+				if(evt->hasCountParam())
+					sub_labels.push_back(string_format("N:%d",evt->count_param));
 				if(evt->hasTimer() && (evt->time_param > 0 || evt->isTurn()))
-					label += string_format("(T:%d)",evt->time_param);
+					sub_labels.push_back(string_format("T:%d",evt->time_param));
 				if(evt->probability != 100)
-					label += string_format("(%d%%)",evt->probability);
+					sub_labels.push_back(string_format("%d%%",evt->probability));
+				if(!sub_labels.empty())
+					label += "(" + merge_text_lines(sub_labels, ",") + ")";
 				if(!evt->units.empty())
 					label += "\x1A";
 				if(!evt->texts.empty())
@@ -6226,7 +6232,7 @@ void SpellMap::SetRenderFilter(uint8_t* filter)
 }
 
 // get filter pointer or NULL based for the tile
-uint8_t* SpellMap::GetUnitRangeFilter(int x, int y)
+uint8_t* SpellMap::GetUnitRangeFilter(int x, int y, bool unit_in_placement)
 {
 	int mxy = ConvXY(x,y);
 	if(render_filter)
@@ -6238,6 +6244,8 @@ uint8_t* SpellMap::GetUnitRangeFilter(int x, int y)
 	if(viewingUnitAttackRange() && unit_view->attack_map[mxy] > 0)
 		return(terrain->filter->redpal);
 	if(viewingUnitMoveRange() || viewingUnitAttackRange())
+		return(terrain->filter->darkpal);
+	if(unit_in_placement && !TileIsAIrange(x,y))
 		return(terrain->filter->darkpal);
 	if(!TileIsVisible(x,y))
 		return(terrain->filter->darkpal);
@@ -6587,6 +6595,88 @@ MapUnit *SpellMap::GetCursorUnit(TScroll* scroll)
 	}
 	return(cur_unit);
 }
+
+
+// check existence of unit at colliding position with ref unit
+MapUnit *SpellMap::CheckOverlapUnit(MapUnit *ref_unit)
+{
+	for(auto *unit : units)
+	{
+		if(unit == ref_unit)
+			continue;
+		if(unit->coor != ref_unit->coor)
+			continue;
+		if(unit->unit->isAir() != ref_unit->unit->isAir())
+			continue;
+		return(unit);
+	}
+	if(!isGameMode())
+	{
+		for(auto & evt : events->GetEvents())
+			for(auto & unit : evt->units)
+			{
+				if(unit.unit == ref_unit)
+					continue;
+				if(unit.unit->coor != ref_unit->coor)
+					continue;
+				if(unit.unit->unit->isAir() != ref_unit->unit->isAir())
+					continue;
+				return(unit.unit);
+			}
+	}
+	return(NULL);
+}
+
+// chek if some units are overlapping and return report string
+int SpellMap::CheckOverlapUnits(std::string &report, std::vector<MapUnit*> &units_list)
+{
+	report.clear();
+	units_list.clear();
+
+	std::vector<std::pair<const MapUnit*, const MapUnit*>> overlap_pairs;
+
+	// all units list
+	std::vector<MapUnit*> list = units;
+	for(auto &evt : events->GetEvents())
+		for(auto &unit: evt->units)
+			list.push_back(unit.unit);
+	for(auto &ref_unit: list)
+	{
+		auto* overlap = CheckOverlapUnit(ref_unit);
+		if(overlap)
+		{
+			// prevent duplicate report for the same pair
+			auto canonical_pair = std::minmax(overlap, ref_unit);
+			if(std::ranges::find(overlap_pairs, canonical_pair) != overlap_pairs.end())
+				continue;
+
+			report += string_format("#%d '%s' collides with #%d '%s' at [x,y]=[%d,%d]\n",
+				ref_unit->id, ref_unit->GetUnitName(),
+				overlap->id, overlap->GetUnitName(),
+				overlap->coor.x, overlap->coor.y);
+
+			overlap_pairs.push_back(canonical_pair);
+			units_list.push_back(ref_unit);
+			units_list.push_back(overlap);
+		}
+		if(!TileIsAIrange(ref_unit->coor))
+		{
+			report += string_format("#%d '%s' is outside AI valid range at [x,y]=[%d,%d]\n",
+				ref_unit->id, ref_unit->GetUnitName(),
+				ref_unit->coor.x, ref_unit->coor.y);
+			units_list.push_back(ref_unit);
+		}
+	}
+	report = trim_whites(report);
+
+	// return only unique units list
+	std::ranges::sort(units_list);
+    auto [first, last] = std::ranges::unique(units_list);
+    units_list.erase(first, last);
+
+	return(!report.empty());
+}
+
 
 // get currently selected unit
 MapUnit* SpellMap::GetSelectedUnit()
@@ -7383,6 +7473,7 @@ bool SpellMap::ViewRange::Halt(bool clear_tasks)
 	was_halted++;
 	is_halted = true;
 	ctrl_lock.unlock();
+	task_cv.notify_all();
 
 	// wait while worker is busy processing a task; once it's not BUSY it's safe to modify map data
 	while (true)
@@ -7918,6 +8009,8 @@ void SpellMap::ViewRange::Worker()
 		detect_events = pending.front().detect_events;
 		pending.pop_front();
 		lk.unlock();
+
+		//continue;
 
 		// fire range calculation mode?
 		int is_fire = (action == Action::FIRE);
@@ -8582,7 +8675,25 @@ int SpellMap::FinishUnits()
 
 
 
-
+// returns true when tile is valid for placement regaring AI algorithm (there is guard band around map edges)
+bool SpellMap::TileIsAIrange(int x,int y)
+{
+	int is_even = !!(y&1);
+	int x_ok = (x >= (1 + !is_even)) && (x < x_size-3);
+	return(x_ok && y >= 9 && y < (y_size-14));
+}
+// returns true when tile is valid for placement regaring AI algorithm (there is guard band around map edges)
+bool SpellMap::TileIsAIrange(const MapXY &pos)
+{
+	return TileIsAIrange(pos.x, pos.y);
+}
+bool SpellMap::TileIsAIrange()
+{
+	auto pos = GetSelection();
+	if(!pos.IsSelected())
+		return(false);
+	return(TileIsAIrange(pos.x, pos.y));
+}
 
 
 // returns true when tile is in the normally visible area of map, false for the dark map bevel
@@ -9697,6 +9808,15 @@ void SpellMap::SetMessageInterface(SpellMessageCraeteFunPtr create_msg,SpellMess
 	m_msg_checker = msg_checker;
 }
 
+// get total units count (optional including events)
+int SpellMap::GetUnitsCount(bool also_events)
+{
+	int count = units.size();
+	if(also_events)
+		for(auto& evt : events->GetEvents())
+			count += evt->units.size();
+	return(count);
+}
 
 // get unit by its id
 MapUnit* SpellMap::GetUnit(int id)
@@ -10025,6 +10145,18 @@ int SpellMap::SortUnitIDs()
 	if(last_error.empty())
 		last_error = err_str;
 	return(ret);
+}
+
+// is some unit in placement mode?
+bool SpellMap::isUnitInPlacement()
+{
+	if(std::ranges::any_of(units, [](const MapUnit* unit) { return unit->in_placement; }))
+		return(true);
+	for(auto &evt: events->GetEvents())
+		for(auto &u: evt->units)
+			if(u.unit->in_placement)
+				return(true);
+	return(false);
 }
 
 

@@ -7,14 +7,7 @@
 // Distributed under MIT license, https://opensource.org/licenses/MIT.
 //=============================================================================
 #include "spell_palette.h"
-//#include "sprites.h"
-//#include "fs_archive.h"
-//#include "fsu_archive.h"
-//#include "spell_units.h"
-//#include "LZ_spell.h"
-//#include "spell_texts.h"
 #include "other.h"
-//#include "map.h"
 
 #include <fstream>
 #include <string>
