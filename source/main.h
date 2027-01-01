@@ -71,6 +71,8 @@ private:
 public:
     virtual bool OnInit();
     virtual int OnExit();
+    bool SelectGameData(wxWindow* parent);
+    void SetHideMapWarnings(bool enabled) { ini.SetBoolValue("STATE", "hide_map_load_warnings", enabled); }
 };
 
 
@@ -465,6 +467,7 @@ enum
     ID_NewMap,
     ID_Config,
     ID_ReloadData,
+    ID_HideMapWarnings,
     ID_mmGameMode,
     ID_mmResetViewMap,
     ID_mmUnitViewMode,
