@@ -53,7 +53,6 @@ function Find-Tool([string]$Name, [string]$VsWhereGlob) {
 Assert-File $project
 Assert-File $tool
 Assert-File (Join-Path $root 'LICENSE')
-Assert-File (Join-Path $root 'LICENSE-Reloaded-Importer.txt')
 $assetFiles = @('COMMON.fs', 'DEVAST.con', 'DEVAST.fs', 'PUST.con',
                 'PUST.fs', 'T11.FS', 'T11.con', 'font_spellcross_7pix.fnt',
                 'font_spellcross_14pix.fnt', 'units.fsa')
@@ -136,7 +135,6 @@ New-Item -ItemType Directory -Path $stageData -Force | Out-Null
 Copy-Item -LiteralPath $exe, $encoder -Destination $stage
 Copy-Item -LiteralPath $tool -Destination (Join-Path $stage 'render_unit_model.py')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $root 'LICENSE-Reloaded-Importer.txt') -Destination $stage
 foreach ($f in $assetFiles) {
     Copy-Item -LiteralPath (Join-Path $assets $f) -Destination (Join-Path $stageData $f)
 }
